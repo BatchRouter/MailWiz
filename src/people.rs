@@ -191,6 +191,9 @@ pub struct People {
 }
 
 impl People {
+    pub fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
     /// Keep textbox identities separate even when leaving during an edit.
     pub fn leave(&mut self) {
         self.query.clear();

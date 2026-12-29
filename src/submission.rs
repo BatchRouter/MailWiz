@@ -1,13 +1,35 @@
 //! Save a conservative marker *before* SMTP. A crash, rejected request or lost
 //! acknowledgement must never silently turn a submission into a sendable draft.
 use super::*;
+use chrono::{DateTime, Local, Utc};
 use mailwiz_delivery::OutgoingFile;
 use serde::{Deserialize, Serialize};
+
+/// A reviewed local time becomes one unambiguous UTC instant. A missed window
+/// reverts to editing. An overdue timestamp must never fall back to Send now.
+pub(super) fn schedule_delay(
+    target: DateTime<Utc>,
+    now: DateTime<Utc>,
+    undo: u8,
+) -> Option<Duration> {
+    let delay = (target - now).to_std().ok()?;
+    (delay >= Duration::from_secs(u64::from(undo.max(5)))
+        && delay <= Duration::from_secs(7 * 86400))
+    .then_some(delay)
+}
+
+pub(super) fn local_time(target: DateTime<Utc>) -> String {
+    target
+        .with_timezone(&Local)
+        .format("%Y-%m-%d %H:%M:%S %:z")
+        .to_string()
+}
 
 // This intent exists only while the user is watching the countdown. A saved
 // profile contains an ordinary editable draft and never a scheduled send.
 pub(super) struct PendingSend {
     deadline: Instant,
+    scheduled: Option<DateTime<Utc>>,
     sender: Account,
     draft: Draft,
 }
@@ -19,6 +41,7 @@ impl PendingSend {
         Self {
             sender: Account::default(),
             draft: desk.p.draft.clone(),
+            scheduled: None,
             deadline: Instant::now() + Duration::from_secs(8),
         }
     }
@@ -36,6 +59,11 @@ impl PendingSend {
             && desk.p.draft == self.draft
             && desk.p.accounts.contains(&self.sender)
             && desk.sessions.contains_key(&self.sender.email)
+            && (self.remaining(now) > Duration::ZERO
+                || self.scheduled.is_none_or(|target| {
+                    let late = Utc::now() - target;
+                    late >= chrono::Duration::zero() && late < chrono::Duration::seconds(3)
+                }))
             && now.saturating_duration_since(self.deadline) < Duration::from_secs(3)
     }
 }
@@ -61,7 +89,7 @@ impl Draft {
                     .into(),
             );
         }
-        mailwiz_delivery::validate_with_files(
+        mailwiz_delivery::outgoing::validate_with_format(
             &self.from,
             &self.to,
             &self.cc,
@@ -69,6 +97,7 @@ impl Draft {
             &self.subject,
             &self.body,
             &self.files,
+            self.formatted,
         )
     }
 
@@ -187,7 +216,9 @@ impl Desk {
             return;
         };
         let wait = pending.remaining(now);
-        let seconds = wait.as_secs_f32().ceil() as u32;
+        let seconds = wait
+            .as_secs()
+            .saturating_add(u64::from(wait.subsec_nanos() != 0));
         let sv = self.p.appearance.sv;
         let mut undo = false;
         egui::CentralPanel::default().show_inside(root, |ui| {
@@ -198,16 +229,30 @@ impl Desk {
                 ui.vertical(|ui| {
                     ui.set_width(width);
                     wiz_ui::card(ui, None, |ui| {
-                        let heading = if sv {
+                        let heading = if pending.scheduled.is_some() && seconds >= 60 {
+                            t(sv, "Scheduled", "Schemalagt").to_owned()
+                        } else if sv {
                             format!("Skickas om {seconds} s")
                         } else {
                             format!("Sending in {seconds} s")
                         };
                         ui.label(wiz_ui::fonts::weight(ui.ctx(), heading, 680.).size(22.));
                         ui.add_space(8.);
+                        if let Some(target) = pending.scheduled {
+                            ui.label(local_time(target));
+                            ui.small(t(sv,
+                                "Stay in Compose and keep this device awake. Leaving or closing cancels delivery.",
+                                "Stanna kvar här och håll datorn vaken. Om du byter vy eller avslutar avbryts sändningen."
+                            ));
+                            ui.add_space(8.);
+                        }
                         let response = ui.add(Button::primary(
                             Icon::Back,
-                            t(sv, "Undo send", "Ångra sändning"),
+                            if pending.scheduled.is_some() {
+                                t(sv, "Cancel schedule", "Avbryt schemaläggning")
+                            } else {
+                                t(sv, "Undo send", "Ångra sändning")
+                            },
                         ));
                         undo = response.clicked() || response.is_pointer_button_down_on();
                         ui.small(t(
@@ -216,14 +261,16 @@ impl Desk {
                             "Tryck på Esc för att redigera. Inget har skickats ännu.",
                         ));
                         ui.add_space(10.);
-                        ui.add(
-                            egui::ProgressBar::new(
-                                (wait.as_secs_f32() / f32::from(self.p.undo_seconds.max(1)))
-                                    .clamp(0., 1.),
-                            )
-                            .desired_height(5.),
-                        );
-                        ui.add_space(10.);
+                        if pending.scheduled.is_none() || seconds <= 30 {
+                            ui.add(
+                                egui::ProgressBar::new(
+                                    (wait.as_secs_f32() / f32::from(self.p.undo_seconds.max(1)))
+                                        .clamp(0., 1.),
+                                )
+                                .desired_height(5.),
+                            );
+                            ui.add_space(10.);
+                        }
                         let d = &pending.draft;
                         ui.add(egui::Label::new(&d.subject).truncate());
                         ui.add(egui::Label::new(format!("{} → {}", d.from, d.to)).truncate());
@@ -243,8 +290,11 @@ impl Desk {
         } else if wait.is_zero() {
             self.finish_countdown(root.ctx(), now);
         } else {
-            root.ctx()
-                .request_repaint_after(wait.min(Duration::from_millis(100)));
+            root.ctx().request_repaint_after(wait.min(if seconds > 60 {
+                Duration::from_secs(5)
+            } else {
+                Duration::from_millis(100)
+            }));
         }
     }
 
@@ -263,7 +313,13 @@ impl Desk {
         }
     }
 
-    pub(super) fn submit_reviewed(&mut self, ctx: &egui::Context, sender: Account, auth: Session) {
+    pub(super) fn submit_reviewed(
+        &mut self,
+        ctx: &egui::Context,
+        sender: Account,
+        auth: Session,
+        allow_session: bool,
+    ) {
         if self.demo
             || self.job.is_some()
             || self.confirm != Confirm::Send
@@ -282,14 +338,50 @@ impl Desk {
             self.notice = "Reopen your saved profile before sending.".into();
             return;
         }
-        if self.p.undo_seconds > 0 {
+        if self.path.is_none() && !allow_session {
+            self.notice = t(
+                self.p.appearance.sv,
+                "Review session-only delivery before sending.",
+                "Granska sändning utan återställning innan du skickar.",
+            )
+            .into();
+            return;
+        }
+        let scheduled = self.schedule_time;
+        let wait = if let Some(target) = scheduled {
+            let Some(delay) = schedule_delay(target, Utc::now(), self.p.undo_seconds) else {
+                self.notice = t(
+                    self.p.appearance.sv,
+                    "Choose a future time within seven days. Allow time for Undo send.",
+                    "Välj en tid inom sju dagar. Ge utrymme för att ångra sändningen.",
+                )
+                .into();
+                return;
+            };
+            delay
+        } else {
+            Duration::from_secs(u64::from(self.p.undo_seconds))
+        };
+        if !wait.is_zero() {
+            let deadline = Instant::now() + wait;
             self.dirty();
             self.flush();
             if self.save_error {
                 return;
             }
+            if scheduled.is_some_and(|target| Utc::now() >= target) {
+                self.notice = t(
+                    self.p.appearance.sv,
+                    "Saving took too long. Choose a new delivery time.",
+                    "Det tog för lång tid att spara. Välj en ny tid.",
+                )
+                .into();
+                return;
+            }
+            self.schedule_time = None;
             self.pending_send = Some(PendingSend {
-                deadline: Instant::now() + Duration::from_secs(u64::from(self.p.undo_seconds)),
+                deadline,
+                scheduled,
                 sender,
                 draft: self.p.draft.clone(),
             });
@@ -505,6 +597,7 @@ mod tests {
         desk.p.accounts.push(sender.clone());
         desk.p.draft.files.push(attachment());
         desk.pending_send = Some(PendingSend {
+            scheduled: None,
             deadline: Instant::now() + Duration::from_secs(10),
             sender,
             draft: desk.p.draft.clone(),
@@ -526,10 +619,10 @@ mod tests {
             std::fs::create_dir(&folder).unwrap();
             desk.path = Some(folder.join("mailbox.v1"));
         }
-        desk.submit_reviewed(&ctx, sender.clone(), auth.clone());
+        desk.submit_reviewed(&ctx, sender.clone(), auth.clone(), true);
         assert!(desk.pending_send.is_none() && desk.job.is_none());
         desk.confirm = Confirm::Send;
-        desk.submit_reviewed(&ctx, sender, auth);
+        desk.submit_reviewed(&ctx, sender, auth, true);
         assert!(desk.pending_send.is_some() && desk.job.is_none());
         assert_eq!(desk.p.submission, Submission::Editing);
         desk.cancel_send();
@@ -638,6 +731,122 @@ mod tests {
         assert_eq!(file.name, "timetable.txt");
         assert_eq!(file.size, 8);
         assert!(p.draft.empty() && p.mail[0].matches("has:attachment timetable"));
+    }
+    #[test]
+    fn temporary_delivery_requires_explicit_consent_for_each_review() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        desk.cancel_send();
+        assert!(desk.path.is_none());
+        let sender = desk.p.accounts[0].clone();
+        let auth = desk.sessions[&sender.email].clone();
+        for _ in 0..2 {
+            desk.confirm = Confirm::Send;
+            desk.submit_reviewed(&ctx, sender.clone(), auth.clone(), false);
+            assert!(desk.pending_send.is_none() && desk.job.is_none());
+            assert!(desk.p.submission == Submission::Editing);
+            assert!(desk.confirm == Confirm::None);
+            desk.confirm = Confirm::Send;
+            desk.submit_reviewed(&ctx, sender.clone(), auth.clone(), true);
+            assert_eq!(desk.pending_send.is_some(), !cfg!(windows));
+            desk.cancel_send();
+        }
+    }
+
+    #[test]
+    fn expired_review_never_becomes_send_now() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        desk.cancel_send();
+        desk.p.undo_seconds = 0;
+        desk.confirm = Confirm::Send;
+        let when = Utc::now() - chrono::Duration::minutes(1);
+        desk.schedule_time = Some(when);
+        let sender = desk.p.accounts[0].clone();
+        let auth = desk.sessions[&sender.email].clone();
+        #[cfg(windows)]
+        {
+            // The expired schedule must fail before attempting to open a file.
+            desk.path = Some(
+                std::env::temp_dir()
+                    .join("mailwiz-invalid-review")
+                    .join("mailbox.v1"),
+            );
+        }
+        desk.submit_reviewed(&ctx, sender, auth, true);
+        assert!(desk.pending_send.is_none() && desk.job.is_none());
+        assert_eq!(desk.schedule_time, Some(when));
+        assert_eq!(desk.p.submission, Submission::Editing);
+    }
+
+    #[test]
+    fn scheduled_send_is_explicit_local_and_never_resumes() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        desk.cancel_send();
+        desk.p.undo_seconds = 0;
+        let target = Utc::now() + chrono::Duration::hours(2);
+        desk.schedule_time = Some(target);
+        let sender = desk.p.accounts[0].clone();
+        let auth = desk.sessions[&sender.email].clone();
+        #[cfg(windows)]
+        let folder = std::env::temp_dir().join(format!("mailwiz-later-{}", std::process::id()));
+        #[cfg(windows)]
+        {
+            std::fs::create_dir(&folder).unwrap();
+            desk.path = Some(folder.join("mailbox.v1"));
+        }
+        desk.confirm = Confirm::Send;
+        desk.submit_reviewed(&ctx, sender, auth, true);
+        let pending = desk.pending_send.as_ref().unwrap();
+        assert_eq!(pending.scheduled, Some(target));
+        let deadline = pending.deadline;
+        assert!(pending.remaining(Instant::now()) > Duration::from_secs(7100));
+        desk.finish_countdown(&ctx, deadline - Duration::from_secs(60));
+        assert!(desk.pending_send.is_some() && desk.job.is_none());
+        let profile = serde_json::to_string(&desk.p).unwrap();
+        assert!(!profile.contains(&target.to_rfc3339()));
+        let restored: Profile = serde_json::from_str(&profile).unwrap();
+        assert!(restored.draft == desk.p.draft);
+        assert!(restored.submission == Submission::Editing);
+        // Advancing just the monotonic clock cannot send before wall time.
+        desk.finish_countdown(&ctx, deadline);
+        assert!(desk.job.is_none() && desk.pending_send.is_none());
+        assert_eq!(desk.p.submission, Submission::Editing);
+        #[cfg(windows)]
+        {
+            let path = desk.path.unwrap();
+            std::fs::remove_file(path).unwrap();
+            std::fs::remove_dir(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn deadline_guards_reject_past_times_and_preserve_undo_window() {
+        let now = Utc::now();
+        for seconds in [-1, 0, 4, 19, 604801] {
+            assert!(schedule_delay(now + chrono::Duration::seconds(seconds), now, 20).is_none());
+        }
+        for seconds in [20, 3600, 604800] {
+            assert_eq!(
+                schedule_delay(now + chrono::Duration::seconds(seconds), now, 20),
+                Some(Duration::from_secs(seconds as u64))
+            );
+        }
+        assert!(schedule_delay(now + chrono::Duration::seconds(1), now, 0).is_none());
+    }
+
+    #[test]
+    fn older_drafts_use_plain_text_and_formatting_is_reviewed() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        assert!(!desk.p.draft.formatted);
+        desk.p.draft.formatted = true;
+        let at = desk.pending_send.as_ref().unwrap().deadline;
+        desk.finish_countdown(&ctx, at);
+        assert!(desk.job.is_none() && desk.pending_send.is_none());
+        assert!(desk.p.draft.formatted);
+        assert!(desk.p.draft.validate().is_ok());
     }
     #[test]
     fn signature_limit_is_atomic() {

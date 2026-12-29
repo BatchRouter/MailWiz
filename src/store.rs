@@ -11,6 +11,7 @@ const MAX_FILE: usize = 80 * 1024 * 1024;
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Draft {
+    pub formatted: bool,
     pub from: String,
     pub to: String,
     pub cc: String,
@@ -33,6 +34,9 @@ impl Draft {
 #[serde(default)]
 pub struct Item {
     pub data: Letter,
+    pub follow_up: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<crate::remote::Origin>,
     pub account: String,
     pub key: String,
     pub read: bool,
@@ -76,8 +80,7 @@ impl Item {
             d.reply_to.take(),
             std::mem::take(&mut d.cc),
         );
-        let payload =
-            Zeroizing::new(serde_json::to_vec(&(&self.account, &*d)).expect("serializable letter"));
+        let payload = Zeroizing::new(d.identity_bytes(&self.account));
         (d.from_addr, d.reply_to, d.cc) = metadata;
         format!("{:x}", Sha256::digest(&*payload))
     }
@@ -126,31 +129,15 @@ impl Item {
     pub fn storage_cost(&self) -> usize {
         self.storage_bytes + 768 + 2 * (self.cc.len() + self.bcc.len())
     }
+    #[cfg(test)]
     pub fn matches(&self, terms: &str) -> bool {
-        let d = &self.data;
-        terms.split_whitespace().all(|term| {
-            let (inverse, x) = term.strip_prefix('-').map_or((false, term), |s| (true, s));
-            let test = match x.split_once(':') {
-                Some(("is", "unread")) => !self.read,
-                Some(("is", "read")) => self.read,
-                Some(("is", "starred")) => self.starred,
-                Some(("has", "attachment")) => !d.attachments.is_empty(),
-                Some(("has", "invite")) => !d.calendar.is_empty(),
-                Some(("from", s)) => d.from.to_lowercase().contains(s),
-                Some(("to", s)) => d.to.to_lowercase().contains(s),
-                Some(("subject", s)) => d.subject.to_lowercase().contains(s),
-                Some(("tag", s)) => self.tag.to_lowercase().contains(s),
-                Some(("before", s)) => d.date.get(..10).is_some_and(|v| v < s),
-                Some(("after", s)) => d.date.get(..10).is_some_and(|v| v > s),
-                _ => self.index.contains(x),
-            };
-            test != inverse
-        })
+        crate::organize::Query::new(terms).matches(self)
     }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub organize: crate::organize::Organization,
     pub book: crate::people::Book,
     pub undo_seconds: u8,
     pub appearance: Appearance,
@@ -165,11 +152,13 @@ pub struct Profile {
     pub draft: Draft,
     pub submission: crate::submission::Submission,
     pub signature: String,
+    pub signature_by_sender: std::collections::BTreeMap<String, String>,
     pub saved: Vec<String>,
 }
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            organize: Default::default(),
             book: Default::default(),
             undo_seconds: 10,
             appearance: Appearance::default(),
@@ -181,6 +170,7 @@ impl Default for Profile {
             draft: Draft::default(),
             submission: Default::default(),
             signature: String::new(),
+            signature_by_sender: Default::default(),
             saved: Vec::new(),
         }
     }
@@ -224,20 +214,78 @@ impl Profile {
             .mail
             .iter()
             .enumerate()
-            .filter(|(_, r)| !r.sent && r.data.from_addr.is_none())
+            .filter(|(_, r)| !r.sent && r.remote.is_none() && r.data.from_addr.is_none())
+            .map(|(i, r)| (r.key.as_str(), i))
+            .collect();
+        let mut local: std::collections::HashMap<_, _> = self
+            .mail
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.sent && r.remote.is_none())
+            .map(|(i, r)| (r.key.as_str(), i))
+            .collect();
+        let server: std::collections::HashMap<_, _> = self
+            .mail
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.remote.is_some())
             .map(|(i, r)| (r.key.as_str(), i))
             .collect();
         let mut upgrades = std::collections::HashMap::new();
         let mut additions = Vec::new();
         for mut r in batch {
+            let old = r.key.clone();
+            if let Some(origin) = &r.remote {
+                r.key = origin.key();
+                if let Some(&i) = server.get(r.key.as_str()) {
+                    let existing = &self.mail[i];
+                    let previous =
+                        Zeroizing::new(serde_json::to_vec(&(&existing.account, &existing.data))?);
+                    ensure!(
+                        format!("{:x}", Sha256::digest(&*previous)) == old,
+                        "Inbox content changed for a known message. Local copy preserved."
+                    );
+                    if existing.remote != r.remote {
+                        upgrades.insert(i, r);
+                    }
+                    continue;
+                }
+            }
             if !seen.insert(r.key.clone()) {
                 continue;
+            }
+            if r.remote.is_some()
+                && let Some(i) = local.remove(old.as_str())
+            {
+                legacy.remove(old.as_str());
+                upgrades.insert(i, r);
+                continue;
+            }
+            // v0.1.5 did not retain previews or presentation metadata.
+            // Upgrade that projection once. Subsequent imports with genuinely
+            // different preview text are distinct, even with equal file sizes.
+            if !local.is_empty()
+                && !r.sent
+                && (!r.data.previews.is_empty()
+                    || !r.data.blocks.is_empty()
+                    || !r.data.links.is_empty()
+                    || !r.data.references.is_empty()
+                    || !r.data.in_reply_to.is_empty())
+            {
+                let prior = Zeroizing::new(r.data.identity_bytes(&r.account));
+                let prior_key = format!("{:x}", Sha256::digest(&*prior));
+                if let Some(i) = local.remove(prior_key.as_str()) {
+                    legacy.remove(prior_key.as_str());
+                    upgrades.insert(i, r);
+                    continue;
+                }
             }
             if !legacy.is_empty()
                 && !r.sent
                 && r.data.from_addr.is_some()
                 && let Some(i) = legacy.remove(r.legacy_key().as_str())
             {
+                local.remove(self.mail[i].key.as_str());
                 upgrades.insert(i, r);
             } else {
                 additions.push(r);
@@ -264,17 +312,29 @@ impl Profile {
         let upgraded = !upgrades.is_empty();
         for (i, new) in upgrades {
             let item = &mut self.mail[i];
+            if let (Some(prior), Some(current)) = (&item.remote, &new.remote) {
+                if item.read == prior.seen {
+                    item.read = current.seen;
+                }
+                if item.starred == prior.flagged {
+                    item.starred = current.flagged;
+                }
+                item.remote = new.remote;
+                continue;
+            }
+            item.remote = new.remote;
             item.data = new.data;
             item.key = new.key;
             item.storage_bytes = new.storage_bytes;
             item.index = new.index;
         }
+        self.organize.apply(&mut additions);
         additions.append(&mut self.mail);
         self.mail = additions;
         Ok((count, upgraded))
     }
     pub fn path() -> Option<PathBuf> {
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "linux", target_os = "macos")) {
             return None;
         }
         std::env::var_os("MAILWIZ_HOME")
@@ -287,6 +347,9 @@ impl Profile {
     }
     pub fn load(path: &Path) -> Result<Self> {
         if !path.try_exists()? {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            anyhow::bail!("Missing encrypted mailbox");
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             return Ok(Self::default());
         }
         use std::io::Read;
@@ -323,6 +386,7 @@ impl Profile {
             p.undo_seconds = 10;
         }
         p.book.validate()?;
+        p.organize.validate()?;
         p.appearance.normalize();
         p.mail.iter_mut().for_each(Item::prepare);
         Ok(p)
@@ -389,7 +453,9 @@ fn protect(data: &mut [u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
         Ok(bytes)
     }
 }
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::portable_store::protect;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn protect(_data: &mut [u8], _encrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
     anyhow::bail!("Session only on this platform")
 }
@@ -427,6 +493,33 @@ mod tests {
         assert_eq!(item.reply_address(), "customer@example.invalid");
     }
 
+    #[test]
+    fn reimport_upgrades_missing_previews_but_keeps_distinct_equal_length_text() {
+        let mut p = Profile::default();
+        let mut letter = Letter::default();
+        letter.attachments.push(Attachment {
+            name: "notes.txt".into(),
+            size: 3,
+            mime: "text/plain".into(),
+        });
+        let mut old = Item::new(letter.clone(), "");
+        old.starred = true;
+        p.insert(vec![old]).unwrap();
+        letter.previews.push(crate::sandbox::Preview {
+            part: 0,
+            text: "one".into(),
+        });
+        assert_eq!(
+            p.insert_with_updates(vec![Item::new(letter.clone(), "")])
+                .unwrap(),
+            (0, true)
+        );
+        assert!(p.mail[0].starred);
+        letter.previews[0].text = "two".into();
+        assert_eq!(p.insert(vec![Item::new(letter.clone(), "")]).unwrap(), 1);
+        assert_eq!(p.insert(vec![Item::new(letter, "")]).unwrap(), 0);
+        assert_eq!(p.mail[1].data.previews[0].text, "one");
+    }
     #[test]
     fn upgrading_decoded_headers_preserves_flags_and_does_not_duplicate_mail() {
         let mut p = Profile::default();
@@ -546,11 +639,12 @@ mod tests {
     ];
 
     fn search(profile: &Profile, query: &str) -> Vec<usize> {
+        let query = crate::organize::Query::new(query);
         profile
             .mail
             .iter()
             .enumerate()
-            .filter_map(|(i, m)| m.matches(query).then_some(i))
+            .filter_map(|(i, m)| query.matches(m).then_some(i))
             .collect()
     }
 
@@ -647,6 +741,32 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "One million generated records in bounded windows. Run separately."]
+    fn million_message_search() {
+        // Stream distinct synthetic rows so the benchmark uses the actual query
+        // engine without pretending to keep a million messages in one snapshot.
+        let query = crate::organize::Query::new("is:unread schedule -has:attachment");
+        let (mut hits, mut elapsed) = (0, std::time::Duration::ZERO);
+        let start = std::time::Instant::now();
+        for start_at in (0..1_000_000).step_by(CAPACITY) {
+            let rows = (start_at..start_at + CAPACITY)
+                .map(letter)
+                .collect::<Vec<_>>();
+            let scan = std::time::Instant::now();
+            hits += rows.iter().filter(|m| query.matches(m)).count();
+            elapsed += scan.elapsed();
+        }
+        assert_eq!(
+            hits,
+            (0..1_000_000).filter(|n| n % 3 != 0 && n % 5 != 0).count()
+        );
+        eprintln!(
+            "one million generated rows, {hits} matches, search {elapsed:?}, including generation and indexing {:?}",
+            start.elapsed()
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn profile_roundtrip_lock_reindex_and_recovery() -> Result<()> {
@@ -692,6 +812,7 @@ mod tests {
         p.signature = "Synthetic signature".into();
         p.saved = vec!["from:åsa is:starred".into()];
         p.draft = Draft {
+            formatted: false,
             from: WORK.into(),
             to: "team@example.invalid".into(),
             cc: "copy@example.invalid".into(),

@@ -1,8 +1,10 @@
+#[cfg(test)]
+mod interaction;
+mod month;
+use super::series::Frequency;
 use super::{Agenda, Event, When, lang};
 use chrono::{Datelike, Days, Local, Months, NaiveDate, Timelike};
-use egui::{
-    Align, Align2, Key, Layout, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, vec2,
-};
+use egui::{Align, Layout, RichText, ScrollArea, Ui, vec2};
 use wiz_ui::{Button, Icon, fonts, palette};
 
 const MONTHS: [[&str; 12]; 2] = [
@@ -46,6 +48,9 @@ pub(super) struct Draft {
     pub start: String,
     pub end: String,
     pub all_day: bool,
+    pub task: bool,
+    pub frequency: Frequency,
+    pub count: String,
 }
 
 impl Default for Draft {
@@ -56,6 +61,9 @@ impl Default for Draft {
             start: "09:00".into(),
             end: "10:00".into(),
             all_day: false,
+            task: false,
+            frequency: Frequency::Once,
+            count: "4".into(),
         }
     }
 }
@@ -64,6 +72,12 @@ pub(super) struct State {
     pub day: NaiveDate,
     pub draft: Draft,
     editing: bool,
+    panel: bool,
+    searching: bool,
+    focus_field: bool,
+    paused: Option<NaiveDate>,
+    open_tasks: bool,
+    query: String,
     remove: Option<usize>,
     error: Option<&'static str>,
 }
@@ -79,6 +93,12 @@ impl State {
         Self {
             day,
             editing: false,
+            panel: false,
+            searching: false,
+            focus_field: false,
+            paused: None,
+            open_tasks: false,
+            query: String::new(),
             draft: Draft::default(),
             remove: None,
             error: None,
@@ -94,13 +114,17 @@ impl State {
         // Sorting invalidates removal indices. Keep an open draft on its original day.
         self.remove = None;
         if !self.editing {
-            self.set_day(first_day);
+            self.open_day(first_day);
         }
     }
 
     fn set_day(&mut self, day: NaiveDate) {
         if (1..=9999).contains(&day.year()) {
+            self.pause_editor();
             self.day = day;
+            self.open_tasks = false;
+            self.searching = false;
+            self.query.clear();
             self.clear_confirmation();
         }
     }
@@ -118,181 +142,171 @@ impl State {
         }
     }
 
-    fn month_toolbar(&mut self, ui: &mut Ui, sv: bool, today: NaiveDate) {
-        ui.horizontal_wrapped(|ui| {
-            let month = MONTHS[sv as usize][self.day.month0() as usize];
-            let title = format!("{month} {}", self.day.year());
-            ui.label(fonts::heading(ui.ctx(), title).size(20.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(Button::icon(
-                        Icon::Forward,
-                        lang(sv, "Next month", "Nästa månad"),
-                    ))
-                    .clicked()
-                {
-                    self.move_by(1, true);
-                }
-                if ui
-                    .add(Button::quiet(Icon::Calendar, lang(sv, "Today", "I dag")))
-                    .clicked()
-                {
-                    self.set_day(today);
-                }
-                if ui
-                    .add(Button::icon(
-                        Icon::Back,
-                        lang(sv, "Previous month", "Föregående månad"),
-                    ))
-                    .clicked()
-                {
-                    self.move_by(-1, true);
-                }
-            });
-        });
-        ui.add_space(12.);
+    pub(super) fn open_day(&mut self, day: NaiveDate) {
+        self.set_day(day);
+        self.panel = true;
     }
 
-    fn month(&mut self, ui: &mut Ui, sv: bool, events: &[Event], today: NaiveDate) {
-        self.month_toolbar(ui, sv, today);
-        let colors = palette(ui.ctx());
-        let first = self.day.with_day(1).expect("a month has a first day");
-        let grid_start = first - Days::new(first.weekday().num_days_from_monday().into());
-        let mut counts = [0usize; 42];
-        let grid_end = grid_start + Days::new(41);
-        for event in events {
-            let from = event.first_day().max(grid_start);
-            let until = event.last_day().min(grid_end);
-            if from <= until {
-                let left = from.signed_duration_since(grid_start).num_days() as usize;
-                let right = until.signed_duration_since(grid_start).num_days() as usize;
-                for count in &mut counts[left..=right] {
-                    *count += 1;
-                }
-            }
+    fn pause_editor(&mut self) {
+        if self.editing {
+            self.paused = Some(self.day);
+            self.editing = false;
         }
-        let gap = 3.;
-        let width = ((ui.available_width() - 6. * gap) / 7.).floor().max(18.);
-        let height = (width * 0.88).clamp(34., 56.);
-        let font = fonts::font(ui.ctx(), if width < 33.0 { 12. } else { 14. }, 600.);
-        let small = fonts::font(ui.ctx(), 11., 600.);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(gap);
-            ui.horizontal(|ui| {
-                for label in DAYS[sv as usize] {
-                    let (_, r) = ui.allocate_space(vec2(width, 22.));
-                    ui.painter().text(
-                        r.center(),
-                        Align2::CENTER_CENTER,
-                        label,
-                        small.clone(),
-                        colors.muted,
-                    );
-                }
-            });
-            let day_id = ui.id().with("calendar-day");
-            for week in 0..6 {
-                ui.horizontal(|ui| {
-                    for column in 0..7 {
-                        let index = week * 7 + column;
-                        let day = grid_start + Days::new(index as u64);
-                        let count = counts[index];
-                        let selected = day == self.day;
-                        let (_, rect) = ui.allocate_space(vec2(width, height));
-                        let response = ui.interact(rect, day_id.with(day), Sense::click());
-                        let label = format!(
-                            "{} · {} {}",
-                            day.format("%Y-%m-%d"),
-                            count,
-                            lang(sv, "events", "händelser")
-                        );
-                        response.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::WidgetType::Button,
-                                true,
-                                selected,
-                                &label,
-                            )
-                        });
-                        let mut focus = false;
-                        if response.has_focus() {
-                            for (key, n, month) in [
-                                (Key::ArrowLeft, -1, false),
-                                (Key::ArrowRight, 1, false),
-                                (Key::ArrowUp, -7, false),
-                                (Key::ArrowDown, 7, false),
-                                (Key::PageUp, -1, true),
-                                (Key::PageDown, 1, true),
-                            ] {
-                                if ui.input_mut(|input| {
-                                    input.consume_key(egui::Modifiers::NONE, key)
-                                }) {
-                                    self.set_day(day);
-                                    self.move_by(n, month);
-                                    focus = true;
-                                }
-                            }
-                        }
-                        if response.clicked() {
-                            self.set_day(day);
-                        }
-                        if focus {
-                            ui.memory_mut(|mem| mem.request_focus(day_id.with(self.day)));
-                        }
-                        let fill = if selected {
-                            colors.accent
-                        } else if response.hovered() {
-                            colors.hover
-                        } else if column >= 5 {
-                            colors.surface
-                        } else {
-                            colors.panel
-                        };
-                        let ink = if selected {
-                            colors.ink
-                        } else if day.month() != first.month() {
-                            colors.muted
-                        } else {
-                            colors.text
-                        };
-                        let painter = ui.painter();
-                        painter.rect_filled(rect, 7.0, fill);
-                        if day == today || response.has_focus() {
-                            painter.rect_stroke(
-                                rect,
-                                7.0,
-                                Stroke::new(
-                                    1.5_f32,
-                                    if selected { colors.ink } else { colors.accent },
-                                ),
-                                StrokeKind::Inside,
-                            );
-                        }
-                        painter.text(
-                            rect.center() - vec2(0., 2.),
-                            Align2::CENTER_CENTER,
-                            day.day(),
-                            font.clone(),
-                            ink,
-                        );
-                        let dots = count.min(3);
-                        for spot in 0..dots {
-                            let dx = 5. * (spot as f32 - (dots as f32 - 1.) / 2.);
-                            painter.circle_filled(
-                                rect.center_bottom() + vec2(dx, -7.),
-                                1.8,
-                                if selected { colors.ink } else { colors.accent },
-                            );
-                        }
-                        response.on_hover_text(label);
-                    }
-                });
+        self.focus_field = false;
+    }
+
+    fn close_panel(&mut self) {
+        self.pause_editor();
+        self.panel = false;
+        self.open_tasks = false;
+        self.searching = false;
+        self.query.clear();
+        self.clear_confirmation();
+    }
+
+    fn start_editor(&mut self, task: bool) {
+        if self.editing {
+            self.focus_field = true;
+            return;
+        }
+        if let Some(day) = self.paused.take() {
+            self.day = day;
+        } else {
+            self.draft.task = task;
+        }
+        self.panel = true;
+        self.editing = true;
+        self.open_tasks = false;
+        self.searching = false;
+        self.focus_field = true;
+        self.query.clear();
+        self.clear_confirmation();
+    }
+
+    fn list(&mut self, tasks: bool) {
+        self.pause_editor();
+        self.panel = true;
+        self.open_tasks = tasks;
+        self.searching = true;
+        self.focus_field = !tasks;
+        self.query.clear();
+        self.clear_confirmation();
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui, sv: bool, today: NaiveDate, files: impl FnOnce(&mut Ui)) {
+        let width = ui.available_width();
+        let short = width < 860.;
+        let compact = width < 680.;
+        let tight = width < 670.;
+        let count_size = if compact { 18. } else { 22. };
+        let nav = |ui: &mut Ui, state: &mut Self| {
+            if ui
+                .add(Button::icon(
+                    Icon::Back,
+                    lang(sv, "Previous month", "Föregående månad"),
+                ))
+                .clicked()
+            {
+                state.move_by(-1, true);
             }
+            if ui
+                .add(Button::icon(
+                    Icon::Forward,
+                    lang(sv, "Next month", "Nästa månad"),
+                ))
+                .clicked()
+            {
+                state.move_by(1, true);
+            }
+            let today_btn = Button::secondary(Icon::Calendar, lang(sv, "Today", "I dag"));
+            if ui
+                .add(if tight {
+                    today_btn.icon_only()
+                } else {
+                    today_btn
+                })
+                .clicked()
+            {
+                state.set_day(today);
+            }
+        };
+        let actions = |ui: &mut Ui, state: &mut Self| {
+            let tasks = Button::tab(
+                state.open_tasks,
+                Icon::List,
+                lang(sv, "Open tasks", "Öppna uppgifter"),
+            );
+            if ui
+                .add(if short { tasks.icon_only() } else { tasks })
+                .clicked()
+            {
+                if state.open_tasks {
+                    state.close_panel();
+                } else {
+                    state.list(true);
+                }
+            }
+            if ui
+                .add(Button::icon(
+                    Icon::Search,
+                    lang(sv, "Search calendar", "Sök i kalendern"),
+                ))
+                .clicked()
+            {
+                if state.searching {
+                    state.focus_field = true;
+                } else {
+                    state.list(false);
+                }
+            }
+            files(ui);
+            let name = if state.paused.is_some() || state.editing {
+                lang(sv, "Resume draft", "Fortsätt utkast")
+            } else {
+                lang(sv, "New event", "Ny händelse")
+            };
+            let new = Button::primary(Icon::Plus, name);
+            if ui
+                .add(if width < 626. { new.icon_only() } else { new })
+                .clicked()
+            {
+                state.start_editor(false);
+            }
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(if compact { 3. } else { 5. }, 4.);
+            let month = MONTHS[sv as usize][self.day.month0() as usize];
+            let title = format!("{month} {}", self.day.year());
+            ui.label(fonts::heading(ui.ctx(), title).size(count_size));
+            if !compact {
+                ui.add_space(6.);
+            }
+            nav(ui, self);
+            if width >= 920. {
+                let remaining = ui.available_size_before_wrap().x;
+                // Allow the host four icon buttons. Keep the primary action near
+                // the trailing edge, with the navigation stable at the left.
+                ui.add_space((remaining - if sv { 506. } else { 468. }).max(0.));
+            }
+            actions(ui, self);
         });
     }
 }
 
+fn task_label(event: &Event, sv: bool) -> String {
+    let label = lang(sv, "Due", "Förfaller");
+    let format = if matches!(event.start, When::Date(_)) {
+        "%Y-%m-%d"
+    } else {
+        "%Y-%m-%d %H:%M"
+    };
+    format!("{label} · {}", event.start.local().format(format))
+}
+
 fn time_label(event: &Event, sv: bool) -> String {
+    if event.completed.is_some() {
+        return task_label(event, sv);
+    }
     if matches!(event.start, When::Date(_)) {
         let first = event.first_day();
         let last = event.last_day();
@@ -320,6 +334,14 @@ fn time_label(event: &Event, sv: bool) -> String {
 
 /// Always include the year and both local dates when a timed event crosses midnight.
 fn review_time(event: &Event, sv: bool) -> String {
+    if let Some(done) = event.completed {
+        let status = if done {
+            lang(sv, "Completed task", "Klar uppgift")
+        } else {
+            lang(sv, "Open task", "Öppen uppgift")
+        };
+        return format!("{status} · {}", task_label(event, sv));
+    }
     let date = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
     let first = event.first_day();
     if matches!(event.start, When::Date(_)) {
@@ -353,18 +375,26 @@ impl Agenda {
         let Some(review) = &self.pending else { return };
         let colors = palette(ui.ctx());
         let count = review.events.len();
-        let add_label = match (sv, count) {
-            (false, 1) => "Add 1 event".to_owned(),
-            (true, 1) => "Lägg till 1 händelse".to_owned(),
-            (false, n) => format!("Add {n} events"),
-            (true, n) => format!("Lägg till {n} händelser"),
+        let add_label = if review.events.iter().any(|e| e.completed.is_some()) {
+            if sv {
+                format!("Lägg till {count} poster")
+            } else {
+                format!("Add {count} items")
+            }
+        } else {
+            match (sv, count) {
+                (false, 1) => "Add 1 event".to_owned(),
+                (true, 1) => "Lägg till 1 händelse".to_owned(),
+                (false, n) => format!("Add {n} events"),
+                (true, n) => format!("Lägg till {n} händelser"),
+            }
         };
         let mut accept = false;
         let mut cancel = false;
         let title = lang(sv, "Review calendar import", "Granska kalenderimport");
         let safety = lang(
             sv,
-            "Check the sender and details before saving. Times are local. Adding events sends no reply.",
+            "Check the sender and details before saving. Times are local. Adding entries sends no reply.",
             "Kontrollera avsändaren och uppgifterna innan du sparar. Tider visas lokalt. Inget svar skickas.",
         );
         ScrollArea::vertical()
@@ -415,99 +445,206 @@ impl Agenda {
         }
     }
 
-    /// Draw a month and the selected day's events within the remaining panel.
-    pub fn show(&mut self, ui: &mut Ui, sv: bool) {
+    /// Handle Escape when the host has routed keyboard input to the calendar.
+    pub fn escape(&mut self) -> bool {
         if self.reviewing() {
-            self.show_review(ui, sv);
-            return;
+            self.cancel_review();
+        } else if self.state.remove.is_some() {
+            self.state.clear_confirmation();
+        } else if self.state.panel || self.state.editing {
+            self.state.close_panel();
+        } else {
+            return false;
         }
-        let today = Local::now().date_naive();
-        ScrollArea::vertical()
-            .id_salt("mailwiz.month")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add_space(8.);
-                let width = ui.available_width();
-                if width >= 670. {
-                    ui.horizontal_top(|ui| {
-                        let left = (width * 0.52).min(540.);
-                        ui.allocate_ui_with_layout(
-                            vec2(left, 0.),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                ui.set_width(left);
-                                wiz_ui::card(ui, None, |ui| {
-                                    self.state.month(ui, sv, &self.events, today)
-                                });
-                            },
-                        );
-                        ui.add_space(10.);
-                        ui.vertical(|ui| {
-                            ui.set_width(ui.available_width());
-                            self.day_view(ui, sv, today);
-                        });
-                    });
-                } else {
-                    wiz_ui::card(ui, None, |ui| self.state.month(ui, sv, &self.events, today));
-                    ui.add_space(14.);
-                    self.day_view(ui, sv, today);
-                }
-            });
+        true
     }
 
-    fn day_view(&mut self, ui: &mut Ui, sv: bool, today: NaiveDate) {
+    /// Restore the full month around today. Saved events and pending imports are untouched.
+    pub fn reset_view(&mut self) {
+        self.state.close_panel();
+        self.state.set_day(Local::now().date_naive());
+    }
+
+    /// Draw the local calendar and return whether the profile needs saving.
+    pub fn show(&mut self, ui: &mut Ui, sv: bool) -> bool {
+        self.show_with_files(ui, sv, |_| {})
+    }
+
+    /// The caller can place compact import and export buttons in the toolbar.
+    /// No file actions are exposed during an outstanding review.
+    pub fn show_with_files(&mut self, ui: &mut Ui, sv: bool, files: impl FnOnce(&mut Ui)) -> bool {
+        let count = self.len();
+        if self.reviewing() {
+            self.show_review(ui, sv);
+            return self.len() != count;
+        }
+        let today = Local::now().date_naive();
+        self.state.toolbar(ui, sv, today, files);
+        ui.add_space(8.);
+        let available = ui.available_rect_before_wrap();
+        let open = self.state.panel || self.state.editing;
+        let wide = available.width() >= 900.;
+        let mut details = available;
+        let mut grid = available;
+        if open && wide {
+            let width = (available.width() * 0.32).clamp(335., 450.);
+            details.min.x = available.max.x - width;
+            grid.max.x = details.min.x - 12.;
+        }
+        if !open || wide {
+            let mut month = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("mailwiz.month")
+                    .max_rect(grid)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            month.shrink_clip_rect(grid);
+            self.state.month(&mut month, sv, &self.events, today);
+        }
+        let mut changed = false;
+        if open {
+            let mut side = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("mailwiz.day")
+                    .max_rect(details)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            side.shrink_clip_rect(details);
+            side.horizontal_wrapped(|ui| {
+                let close = if wide {
+                    Button::icon(Icon::Close, lang(sv, "Close", "Stäng"))
+                } else {
+                    Button::quiet(Icon::Back, lang(sv, "Month", "Månad"))
+                };
+                if ui.add(close).clicked() {
+                    self.state.close_panel();
+                    ui.ctx().request_repaint();
+                }
+                let day = self.state.day;
+                let month = MONTHS[sv as usize][day.month0() as usize];
+                let title = if self.state.open_tasks {
+                    lang(sv, "Open tasks", "Öppna uppgifter").to_owned()
+                } else if self.state.searching {
+                    lang(sv, "Search calendar", "Sök i kalendern").to_owned()
+                } else {
+                    let dow = DAYS[sv as usize][day.weekday().num_days_from_monday() as usize];
+                    let display = if day == today {
+                        lang(sv, "Today", "I dag")
+                    } else {
+                        dow
+                    };
+                    format!("{display}, {} {month}", day.day())
+                };
+                ui.label(fonts::heading(ui.ctx(), title).size(18.));
+            });
+            side.add_space(6.);
+            ScrollArea::vertical()
+                .id_salt((
+                    "mailwiz.calendar.details",
+                    self.state.day,
+                    self.state.editing,
+                    self.state.searching,
+                    self.state.open_tasks,
+                ))
+                .auto_shrink([false, false])
+                .show(&mut side, |ui| {
+                    changed |= self.day_view(ui, sv);
+                });
+        }
+        ui.advance_cursor_after_rect(available);
+        changed || count != self.len()
+    }
+
+    fn day_view(&mut self, ui: &mut Ui, sv: bool) -> bool {
+        let mut changed = false;
         let colors = palette(ui.ctx());
         let day = self.state.day;
-        let dow = DAYS[sv as usize][day.weekday().num_days_from_monday() as usize];
-        let month = MONTHS[sv as usize][day.month0() as usize];
-        let display = if day == today {
-            lang(sv, "Today", "I dag")
-        } else {
-            dow
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                fonts::heading(ui.ctx(), format!("{display}, {} {month}", day.day())).size(19.),
-            );
-            if !self.state.editing
-                && ui
-                    .add(Button::secondary(
-                        Icon::Plus,
-                        lang(sv, "New event", "Ny händelse"),
-                    ))
-                    .clicked()
-            {
-                self.state.editing = true;
-                self.state.clear_confirmation();
-            }
-        });
-        ui.add_space(8.);
         if self.state.editing {
             wiz_ui::card(ui, None, |ui| self.editor(ui, sv));
-            ui.add_space(8.);
+            return false;
         }
+        if self.state.searching {
+            let search = wiz_ui::text_edit(ui, &mut self.state.query)
+                .hint_text(lang(sv, "Title or location", "Titel eller plats"))
+                .desired_width(f32::INFINITY)
+                .char_limit(90);
+            let r = ui.add(search);
+            if self.state.focus_field {
+                r.request_focus();
+                self.state.focus_field = false;
+            }
+            if r.changed() {
+                self.state.clear_confirmation();
+            }
+            if wiz_ui::checkbox(
+                ui,
+                &mut self.state.open_tasks,
+                lang(sv, "Open tasks only", "Bara öppna uppgifter"),
+            )
+            .changed()
+            {
+                self.state.clear_confirmation();
+            }
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if self.state.paused.is_some() {
+                    if ui
+                        .add(Button::secondary(
+                            Icon::Edit,
+                            lang(sv, "Resume draft", "Fortsätt utkast"),
+                        ))
+                        .clicked()
+                    {
+                        self.state.start_editor(false);
+                    }
+                } else {
+                    for (task, icon, label) in [
+                        (false, Icon::Plus, lang(sv, "New event", "Ny händelse")),
+                        (true, Icon::Check, lang(sv, "New task", "Ny uppgift")),
+                    ] {
+                        if ui.add(Button::secondary(icon, label)).clicked() {
+                            self.state.start_editor(task);
+                        }
+                    }
+                }
+            });
+        }
+        ui.add_space(8.);
+        let query = self.state.query.trim().to_lowercase();
+        let tasks = self.state.open_tasks;
         let mut remove = None;
         let mut visible = 0;
-        for (index, event) in self
-            .events
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.occurs(day))
-        {
+        for (index, event) in self.events.iter_mut().enumerate().filter(|(_, e)| {
+            if tasks && e.completed != Some(false) {
+                return false;
+            }
+            if query.is_empty() {
+                self.state.searching || e.occurs(day)
+            } else {
+                e.title.to_lowercase().contains(&query) || e.place.to_lowercase().contains(&query)
+            }
+        }) {
             visible += 1;
             ui.push_id(index, |ui| {
                 wiz_ui::card(ui, None, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            fonts::weight(ui.ctx(), time_label(event, sv), 600.)
-                                .color(colors.accent),
+                            fonts::weight(
+                                ui.ctx(),
+                                if self.state.searching && !tasks {
+                                    review_time(event, sv)
+                                } else {
+                                    time_label(event, sv)
+                                },
+                                600.,
+                            )
+                            .color(colors.accent),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .add(Button::icon(
-                                    Icon::Trash,
-                                    lang(sv, "Remove event", "Ta bort händelse"),
-                                ))
+                            if event.origin.is_some() {
+                                ui.small(lang(sv, "Synced", "Synkad"));
+                            } else if ui
+                                .add(Button::icon(Icon::Trash, lang(sv, "Remove", "Ta bort")))
                                 .clicked()
                             {
                                 self.state.remove = Some(index);
@@ -519,15 +656,28 @@ impl Agenda {
                     } else {
                         &event.title
                     };
-                    ui.label(fonts::heading(ui.ctx(), name).size(16.));
+                    ui.add(egui::Label::new(fonts::heading(ui.ctx(), name).size(16.)).wrap());
                     if !event.place.is_empty() {
-                        ui.label(RichText::new(&event.place).color(colors.muted));
+                        ui.add(
+                            egui::Label::new(RichText::new(&event.place).color(colors.muted))
+                                .wrap(),
+                        );
                     }
-                    if self.state.remove == Some(index) {
+                    if let Some(done) = &mut event.completed
+                        && event.origin.is_none()
+                    {
+                        let before = *done;
+                        wiz_ui::checkbox(ui, done, lang(sv, "Completed", "Klar"));
+                        if before != *done {
+                            changed = true;
+                            self.state.remove = None;
+                        }
+                    }
+                    if self.state.remove == Some(index) && event.origin.is_none() {
                         ui.label(lang(
                             sv,
-                            "Remove this event from your local calendar?",
-                            "Ta bort händelsen från din lokala kalender?",
+                            "Remove this item from your local calendar?",
+                            "Ta bort posten från din lokala kalender?",
                         ));
                         ui.horizontal_wrapped(|ui| {
                             if ui
@@ -556,22 +706,19 @@ impl Agenda {
             self.state.remove = None;
         }
         if visible == 0 && !self.state.editing {
-            ui.label(lang(
-                sv,
-                "No events on this day.",
-                "Inga händelser den här dagen.",
-            ));
+            ui.label(if !query.is_empty() {
+                lang(sv, "No matches.", "Inga träffar.")
+            } else if tasks {
+                lang(sv, "No open tasks.", "Inga öppna uppgifter.")
+            } else {
+                lang(
+                    sv,
+                    "Nothing planned for this day.",
+                    "Inget planerat för den här dagen.",
+                )
+            });
         }
-        ui.add_space(6.);
-        ui.label(
-            RichText::new(lang(
-                sv,
-                "Local calendar. Times use this device’s clock.",
-                "Lokal kalender. Tider visas i enhetens tidszon.",
-            ))
-            .color(colors.muted)
-            .small(),
-        );
+        changed
     }
 
     fn editor(&mut self, ui: &mut Ui, sv: bool) {
@@ -580,14 +727,26 @@ impl Agenda {
         let title = wiz_ui::text_edit(ui, &mut draft.title)
             .desired_width(f32::INFINITY)
             .char_limit(180);
-        ui.add(title);
+        let response = ui.add(title);
+        if self.state.focus_field {
+            response.request_focus();
+            self.state.focus_field = false;
+        }
         ui.label(lang(sv, "Location (optional)", "Plats (valfritt)"));
         let place = wiz_ui::text_edit(ui, &mut draft.place)
             .desired_width(f32::INFINITY)
             .char_limit(180);
         ui.add(place);
-        ui.checkbox(&mut draft.all_day, lang(sv, "All day", "Hela dagen"));
-        if !draft.all_day {
+        if draft.task {
+            ui.label(format!(
+                "{} · {}",
+                lang(sv, "Due", "Förfaller"),
+                self.state.day.format("%Y-%m-%d")
+            ));
+        } else {
+            wiz_ui::checkbox(ui, &mut draft.all_day, lang(sv, "All day", "Hela dagen"));
+        }
+        if !draft.task && !draft.all_day {
             ui.horizontal_wrapped(|ui| {
                 ui.label(lang(sv, "From", "Från"));
                 ui.add(
@@ -601,6 +760,33 @@ impl Agenda {
                         .desired_width(52.)
                         .char_limit(5),
                 );
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(lang(sv, "Repeat", "Upprepa"));
+            for f in [
+                Frequency::Once,
+                Frequency::Daily,
+                Frequency::Weekly,
+                Frequency::Monthly,
+                Frequency::Yearly,
+            ] {
+                wiz_ui::radio_value(ui, &mut draft.frequency, f, f.label(sv));
+            }
+        });
+        if draft.frequency != Frequency::Once {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(lang(sv, "Occurrences", "Tillfällen"));
+                ui.add(
+                    wiz_ui::text_edit(ui, &mut draft.count)
+                        .desired_width(42.)
+                        .char_limit(3),
+                );
+                ui.small(lang(
+                    sv,
+                    "Including this day · saved separately",
+                    "Inklusive denna dag · sparas separat",
+                ));
             });
         }
         if let Some(why) = self.state.error {
@@ -618,6 +804,7 @@ impl Agenda {
                 .clicked()
             {
                 self.state = State::for_day(self.state.day);
+                self.state.panel = true;
             }
         });
     }
@@ -626,6 +813,40 @@ impl Agenda {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_editor_shows_in_both_languages() {
+        for (width, sv) in [(280., true), (900., false)] {
+            let mut agenda = Agenda::default();
+            agenda.state.editing = true;
+            agenda.state.draft.frequency = Frequency::Weekly;
+            let ctx = egui::Context::default();
+            wiz_ui::configure_product_local(&ctx, wiz_ui::Product::ShellWiz);
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 1200.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(!agenda.show(ui, sv));
+                },
+            );
+            let mut found = false;
+            for shape in output.shapes {
+                if let egui::Shape::Text(t) = shape.shape
+                    && !t.galley.text().is_empty()
+                {
+                    let r = t.visual_bounding_rect();
+                    assert!(r.right() <= width + 1., "{width} {} {r:?}", t.galley.text());
+                    found |= t.galley.text() == lang(sv, "Occurrences", "Tillfällen");
+                }
+            }
+            assert!(found);
+        }
+    }
 
     #[test]
     fn importing_during_edit_preserves_the_draft_day_and_clears_removal() {
