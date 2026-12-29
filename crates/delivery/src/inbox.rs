@@ -9,9 +9,46 @@ use zeroize::Zeroizing;
 const COUNT: u32 = 25;
 const MAX_LINE: u64 = 16 * 1024;
 const MAX_METADATA: usize = 512 * 1024;
+const SESSION_LIMIT: Duration = Duration::from_secs(120);
 const PROTOCOL: &str = "The IMAP server returned an unexpected or oversized response.";
 const AUTH: &str = "IMAP sign-in failed. Check the username, credential type and IMAP permissions.";
 const IO: &str = "The IMAP connection stopped. Check the network and try again.";
+
+// A peer can trickle a single TLS record or message literal across many socket
+// reads. Enforce the remaining budget below TLS, including during the handshake.
+#[derive(Debug)]
+struct TimedSocket {
+    tcp: TcpStream,
+    started: Instant,
+}
+
+fn remaining(elapsed: Duration) -> std::io::Result<Duration> {
+    let left = SESSION_LIMIT.saturating_sub(elapsed);
+    if left.is_zero() {
+        return Err(std::io::ErrorKind::TimedOut.into());
+    }
+    Ok(TIMEOUT.min(left))
+}
+
+impl Read for TimedSocket {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.tcp
+            .set_read_timeout(Some(remaining(self.started.elapsed())?))?;
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for TimedSocket {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.tcp
+            .set_write_timeout(Some(remaining(self.started.elapsed())?))?;
+        self.tcp.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.tcp.flush()
+    }
+}
 
 pub(super) fn fetch(account: &Account, user: &str, secret: &str) -> Result<Preview, String> {
     let host = account.imap_host.as_str();
@@ -26,14 +63,18 @@ pub(super) fn fetch(account: &Account, user: &str, secret: &str) -> Result<Previ
             TcpStream::connect_timeout(&addr, time.min(Duration::from_secs(8))).ok()
         })
         .ok_or("Cannot reach IMAP. Check the host, TLS port and network.")?;
-    tcp.set_read_timeout(Some(TIMEOUT)).map_err(|_| IO)?;
-    tcp.set_write_timeout(Some(TIMEOUT)).map_err(|_| IO)?;
     let tls = TlsConnector::builder()
         .min_protocol_version(Some(Protocol::Tlsv12))
         .build()
         .map_err(|_| "Could not initialize IMAP TLS.")?;
     let stream = tls
-        .connect(host, tcp)
+        .connect(
+            host,
+            TimedSocket {
+                tcp,
+                started: Instant::now(),
+            },
+        )
         .map_err(|_| "IMAP TLS failed. Check the server name, certificate and TLS port.")?;
     let mut session = Session::new(stream);
     let result = session.preview(user, secret, account.oauth)?;
@@ -62,7 +103,7 @@ impl<S: Read + Write> Session<S> {
     }
 
     fn line(&mut self) -> Result<String, String> {
-        if self.started.elapsed() > Duration::from_secs(120) {
+        if self.started.elapsed() >= SESSION_LIMIT {
             return Err(IO.into());
         }
         let mut line = Vec::new();
@@ -75,6 +116,9 @@ impl<S: Read + Write> Session<S> {
             return Err(PROTOCOL.into());
         }
         line.truncate(line.len() - 2);
+        if line.contains(&b'\r') {
+            return Err(PROTOCOL.into());
+        }
         // Only protocol tokens are inspected. Keep raw message bytes out of this path.
         Ok(String::from_utf8_lossy(&line).to_ascii_uppercase())
     }
@@ -252,8 +296,17 @@ impl<S: Read + Write> Session<S> {
             let mut bytes = vec![0; n];
             session.io.read_exact(&mut bytes).map_err(|_| IO)?;
             let tail = session.line()?;
-            let actual = number(args, "UID").or_else(|| number(&tail, "UID"));
-            if actual != Some(uid) || !tail.ends_with(')') {
+            // UID may follow the literal. Require exactly one UID across both
+            // fragments, so conflicting attributes cannot select another message.
+            let fields = format!("{args} {tail}");
+            if !tail.ends_with(')')
+                || fields
+                    .split_ascii_whitespace()
+                    .filter(|&field| field == "UID")
+                    .count()
+                    != 1
+                || number(&fields, "UID") != Some(uid)
+            {
                 return Err(PROTOCOL.into());
             }
             message = Some(bytes);
@@ -347,11 +400,26 @@ mod tests {
     }
 
     #[test]
+    fn socket_timeout_shrinks_even_inside_a_literal_or_tls_record() {
+        assert_eq!(remaining(Duration::ZERO).unwrap(), TIMEOUT);
+        assert_eq!(
+            remaining(SESSION_LIMIT - Duration::from_secs(2)).unwrap(),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            remaining(SESSION_LIMIT).unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+
+    #[test]
     fn server_cannot_trick_the_parser_into_allocating_a_large_literal() {
         for malformed in [
             "* 1 FETCH (UID 5 BODY[]<0> {999999999})\r\n",
             "* 1 FETCH (UID 5 BODY[]<0> {999999999}\r\n",
             "* 1 FETCH (UID 55 BODY[]<0> {3}\r\nabc)\r\n",
+            "* 1 FETCH (UID 5 BODY[]<0> {3}\r\nabc UID 55)\r\n",
+            "* 1 FETCH (UID 5 UID 55 BODY[]<0> {3}\r\nabc)\r\n",
             "* 1 FETCH (UID 5 BODY[]<0> {2}\r\nab)\r\n",
             "* 1 FETCH (UID 5 BODY[]<0> {3}\r\nab",
             "* 1 FETCH (UID 5 BODY[]<0> {3}\r\nabc)\r\n* 1 FETCH (UID 5 BODY[]<0> {3}\r\ndef)\r\n",
@@ -432,6 +500,7 @@ mod tests {
         for line in [
             "",
             "* OK line\n",
+            "* OK line\rhidden\r\n",
             "* OK \0\r\n",
             &"X".repeat(MAX_LINE as usize + 8),
         ] {

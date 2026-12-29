@@ -10,6 +10,8 @@ mod read;
 mod refresh;
 mod sandbox;
 mod store;
+mod submission;
+use submission::Submission;
 mod ui;
 use eframe::egui::{self, Key};
 use jobs::{Change, Job, Secret};
@@ -100,6 +102,7 @@ struct Desk {
     save_error: bool,
     confirm: Confirm,
     cc: bool,
+    draft_epoch: u64,
     body_query: String,
     search_body: bool,
     original_profile_failed: bool,
@@ -121,7 +124,7 @@ impl Desk {
         } else {
             Err(anyhow::anyhow!("Profile in use"))
         };
-        let failed = loaded.is_err();
+        let failed = loaded.is_err() || (cfg!(windows) && !demo && path.is_none());
         let p = if demo {
             demo::load()
         } else {
@@ -162,6 +165,7 @@ impl Desk {
             save_error: false,
             confirm: Confirm::None,
             cc: false,
+            draft_epoch: 0,
             body_query: String::new(),
             search_body: false,
             original_profile_failed: failed,
@@ -213,8 +217,16 @@ impl Desk {
             self.dirty();
         }
     }
+    // Separate input identities prevent Undo from crossing into a discarded
+    // or previously submitted draft, even when the fields have the same layout.
+    fn reset_draft(&mut self) {
+        self.p.draft = Draft::default();
+        self.p.submission = Submission::Editing;
+        self.draft_epoch = self.draft_epoch.wrapping_add(1);
+        self.cc = false;
+    }
     fn reply(&mut self, i: usize, forward: bool) {
-        if !self.p.draft.empty() {
+        if !self.p.draft.empty() || self.p.submission != Submission::Editing {
             self.go(View::Compose);
             self.notice = "Finish or discard your draft first.".into();
             return;
@@ -229,7 +241,7 @@ impl Desk {
             || d.from.contains([',', ';'])
             || d.from.matches('@').count() != 1
             || sender.contains([',', ';'])
-            || sender.matches('@').count() != 1
+            || mailwiz_delivery::validate_mailbox(sender).is_err()
         {
             String::new()
         } else {
@@ -251,13 +263,15 @@ impl Desk {
                 .map(|s| format!("> {s}\n"))
                 .collect::<String>()
         };
-        self.p.draft = Draft {
+        let draft = Draft {
             from: item.account.clone(),
             to: addr,
             subject: format!("{prefix}{}", d.subject),
             body: format!("\n\n{} · {}\n{}", d.from, d.date, quoted),
             ..Default::default()
         };
+        self.reset_draft();
+        self.p.draft = draft;
         self.go(View::Compose);
         self.dirty();
     }
@@ -319,6 +333,7 @@ impl Desk {
                 }
             }
             Ok(Change::SignedIn(a, s, batch, skipped)) => {
+                self.login = Login::default();
                 self.sessions.insert(a.email.clone(), s);
                 self.account = Some(a.email.clone());
                 self.p.accounts.retain(|v| v.email != a.email);
@@ -332,33 +347,14 @@ impl Desk {
                 self.dirty();
             }
             Ok(Change::Sent(d)) => {
-                let same = self.p.draft == d;
-                let msg = sandbox::Letter {
-                    from: d.from.clone(),
-                    to: d.to,
-                    subject: d.subject,
-                    body: d.body,
-                    date: chrono::Local::now().to_rfc3339(),
-                    ..Default::default()
-                };
-                let mut item = Item::new(msg, &d.from);
-                item.sent = true;
-                item.cc = d.cc;
-                item.bcc = d.bcc;
-                item.read = true;
-                let saved = self.p.insert(vec![item]).is_ok();
-                self.notice = if saved {
-                    "Submitted to SMTP. Copy saved locally."
+                if self.p.draft == d && self.p.submission == Submission::CheckDelivery {
+                    self.p.submission = Submission::Accepted(chrono::Local::now().to_rfc3339());
+                    self.file_sent();
                 } else {
-                    "Already submitted. Mailbox full. Draft retained, do not resend."
+                    self.notice =
+                        "SMTP accepted the earlier message. The current draft was preserved."
+                            .into();
                 }
-                .into();
-                if same && saved {
-                    self.p.draft = Draft::default();
-                }
-                self.folder(Folder::Sent);
-                self.account = Some(d.from);
-                self.dirty();
             }
             Ok(Change::Invite(data)) => self.import(&data),
             Ok(Change::Exported) => self.notice = "Calendar exported.".into(),
@@ -531,6 +527,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discard_isolates_the_next_editor_and_clears_the_send_marker() {
+        let mut d = Desk::new(&egui::Context::default(), true, View::Compose);
+        d.p.draft.bcc = "hidden@example.invalid".into();
+        d.p.submission = Submission::CheckDelivery;
+        d.cc = true;
+        let old = d.draft_epoch;
+        d.reset_draft();
+        assert_ne!(d.draft_epoch, old);
+        assert!(d.p.draft.empty() && !d.cc);
+        assert_eq!(d.p.submission, Submission::Editing);
+    }
     #[test]
     fn selfcheck() {
         self_check().unwrap()

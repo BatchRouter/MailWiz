@@ -44,17 +44,19 @@ pub struct Item {
     pub tag: String,
     #[serde(skip)]
     pub index: String,
+    #[serde(skip)]
+    storage_bytes: usize,
 }
 impl Item {
     pub fn new(data: Letter, account: &str) -> Self {
-        let key = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(account, &data)).unwrap_or_default())
-        );
+        let payload =
+            Zeroizing::new(serde_json::to_vec(&(account, &data)).expect("serializable letter"));
+        let key = format!("{:x}", Sha256::digest(&*payload));
         let mut item = Self {
             data,
             account: account.to_string(),
             key,
+            storage_bytes: payload.len(),
             ..Default::default()
         };
         item.prepare();
@@ -62,6 +64,12 @@ impl Item {
     }
     fn prepare(&mut self) {
         let d = &self.data;
+        if self.storage_bytes == 0 {
+            self.storage_bytes = Zeroizing::new(
+                serde_json::to_vec(&(&self.account, d)).expect("serializable letter"),
+            )
+            .len();
+        }
         self.index = format!(
             "{}\n{}\n{}\n{}\n{}\n{}",
             d.subject,
@@ -76,6 +84,11 @@ impl Item {
                 .join("\n")
         )
         .to_lowercase();
+    }
+    // Account for escaped message bytes, MIME metadata, sent recipients and
+    // bounded tags/flags. Reserve separate space for the draft and calendar.
+    pub fn storage_cost(&self) -> usize {
+        self.storage_bytes + 768 + 2 * (self.cc.len() + self.bcc.len())
     }
     pub fn matches(&self, terms: &str) -> bool {
         let d = &self.data;
@@ -107,6 +120,7 @@ pub struct Profile {
     pub accounts: Vec<Account>,
     pub mail: Vec<Item>,
     pub draft: Draft,
+    pub submission: crate::submission::Submission,
     pub signature: String,
     pub saved: Vec<String>,
 }
@@ -137,7 +151,13 @@ impl Profile {
                     .chain(&self.mail)
                     .map(|m| m.index.len() + m.data.calendar.len())
                     .sum::<usize>()
-                    <= 32 * 1024 * 1024,
+                    <= 32 * 1024 * 1024
+                && additions
+                    .iter()
+                    .chain(&self.mail)
+                    .map(Item::storage_cost)
+                    .sum::<usize>()
+                    <= 56 * 1024 * 1024,
             "Local mailbox full. Remove unwanted messages to free space."
         );
         additions.append(&mut self.mail);
@@ -160,12 +180,19 @@ impl Profile {
         if !path.try_exists()? {
             return Ok(Self::default());
         }
-        ensure!(
-            path.metadata()?.len() <= MAX_FILE as u64,
-            "Oversized profile"
-        );
-        let mut bytes = std::fs::read(path)?;
+        use std::io::Read;
+        let f = std::fs::File::open(path)?;
+        ensure!(f.metadata()?.is_file(), "Expected a mailbox file");
+        let mut bytes = Vec::new();
+        f.take((MAX_FILE + 1) as u64).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= MAX_FILE, "Oversized profile");
         let mut p: Self = serde_json::from_slice(&protect(&mut bytes, false)?)?;
+        let mut addresses = std::collections::HashSet::new();
+        ensure!(
+            p.accounts.iter().all(|a| addresses.insert(&a.email)),
+            "Duplicate saved mailbox"
+        );
+        ensure!(p.mail.len() <= 2500, "Mailbox count exceeds limit");
         p.appearance.normalize();
         p.mail.iter_mut().for_each(Item::prepare);
         Ok(p)
@@ -383,6 +410,15 @@ mod tests {
         assert!(profile.mail[0].matches("mw-2499"));
     }
 
+    #[test]
+    fn oversized_escaped_payload_is_rejected_without_replacing_mail() {
+        let mut p = Profile::default();
+        p.insert(vec![letter(0)]).unwrap();
+        let mut m = letter(1);
+        m.storage_bytes = 56 * 1024 * 1024;
+        assert!(p.insert(vec![m]).is_err());
+        assert_eq!(p.mail.len(), 1);
+    }
     #[test]
     fn decoded_byte_budget_rejects_the_whole_batch() {
         let mut profile = Profile::default();

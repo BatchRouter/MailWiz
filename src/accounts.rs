@@ -13,23 +13,13 @@ const CUSTOM: usize = 6;
 
 fn preset(provider: usize, email: &str, browser: bool) -> Account {
     let (incoming, outgoing, port) = match provider {
-        GOOGLE => ("imap.gmail.com", "smtp.gmail.com", 465),
-        MICROSOFT => {
-            let domain = email.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
-            let consumer = matches!(
-                domain.split('.').next(),
-                Some("hotmail" | "live" | "outlook" | "msn")
-            );
-            (
-                "outlook.office365.com",
-                if consumer {
-                    "smtp-mail.outlook.com"
-                } else {
-                    "smtp.office365.com"
-                },
-                587,
-            )
+        GOOGLE => {
+            return Account {
+                oauth: browser,
+                ..Account::browser(false, email)
+            };
         }
+        MICROSOFT => return Account::browser(true, email),
         ICLOUD => ("imap.mail.me.com", "smtp.mail.me.com", 587),
         YAHOO => ("imap.mail.yahoo.com", "smtp.mail.yahoo.com", 465),
         FASTMAIL => ("imap.fastmail.com", "smtp.fastmail.com", 465),
@@ -40,22 +30,13 @@ fn preset(provider: usize, email: &str, browser: bool) -> Account {
         imap_host: incoming.into(),
         smtp_host: outgoing.into(),
         smtp_port: port,
-        oauth: provider == MICROSOFT || (provider == GOOGLE && browser),
         ..Default::default()
     }
 }
 
 fn saved_provider(account: &Account) -> usize {
     (GOOGLE..=FASTMAIL)
-        .find(|&n| {
-            let expected = preset(n, &account.email, account.oauth);
-            expected.imap_host == account.imap_host
-                && expected.smtp_host == account.smtp_host
-                && expected.imap_port == account.imap_port
-                && expected.smtp_port == account.smtp_port
-                && expected.oauth == account.oauth
-                && account.username.is_empty()
-        })
+        .find(|&n| preset(n, &account.email, account.oauth) == *account)
         .unwrap_or(CUSTOM)
 }
 
@@ -106,15 +87,7 @@ impl Login {
     }
 
     fn ready_account_with_password(&self, password: &str) -> Result<Account, String> {
-        let email = self.account.email.trim();
-        if email.len() > 254
-            || email
-                .split_once('@')
-                .is_none_or(|(u, d)| u.is_empty() || d.is_empty() || d.contains('@'))
-            || email.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err("Enter a mailbox address.".into());
-        }
+        let email = self.account.email.trim_matches(' ');
         // Recreate provider endpoints at the trust boundary. The editable account
         // and any persisted host values cannot override the browser destination.
         let mut account = preset(self.provider, email, self.browser);
@@ -125,17 +98,11 @@ impl Login {
                 account.smtp_host = self.account.smtp_host.trim().to_owned();
                 account.imap_port = self.account.imap_port;
                 account.smtp_port = self.account.smtp_port;
-                if account.imap_host.is_empty()
-                    || account.smtp_host.is_empty()
-                    || account.imap_port == 0
-                    || !matches!(account.smtp_port, 465 | 587)
-                {
-                    return Err("Enter both mail servers and their TLS ports.".into());
-                }
             }
             GOOGLE..=FASTMAIL => {}
             _ => return Err("Choose a provider.".into()),
         }
+        account.validate()?;
         if !account.oauth && password.is_empty() {
             return Err("Enter an app password.".into());
         }
@@ -429,7 +396,9 @@ impl Desk {
             if self.account.as_ref() == Some(&removed.email) {
                 self.account = None
             }
-            if self.p.draft.from == removed.email {
+            if self.p.draft.from == removed.email
+                && self.p.submission == crate::submission::Submission::Editing
+            {
                 self.p.draft.from.clear()
             }
             self.login = Login::default();
@@ -455,16 +424,22 @@ impl Desk {
                     ui.vertical(|ui|{
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing.y=9.;
-                        ui.label(wiz_ui::fonts::heading(ui.ctx(),tr("Accounts","Konton")));
+                        ui.label(wiz_ui::fonts::weight(ui.ctx(),tr("Accounts","Konton"),680.).size(23.));
                         if self.demo {
-                            ui.label(tr("Demo mode. Open MailWiz without --demo to connect a real account.","Demoläge. Starta MailWiz utan --demo för att ansluta ett konto."));
+                            ui.label(tr("Demo mode · Explore setup with sample details only.","Demoläge · Prova inställningarna med exempeluppgifter."));
                         }
                         ui.add_enabled_ui(self.job.is_none(),|ui|{
                             self.saved_accounts(ui,sv);
                             settings_card(ui,tr("Add an account","Lägg till ett konto"),None,|ui|{
                                 ui.horizontal_wrapped(|ui|{
                                     for (id,name) in [(GOOGLE,"Gmail"),(MICROSOFT,"Outlook"),(ICLOUD,"iCloud"),(YAHOO,"Yahoo"),(FASTMAIL,"Fastmail"),(CUSTOM,tr("Custom","Eget"))]{
-                                        let button=if self.login.provider==id { Button::tab(true,Icon::Check,name) } else {Button::secondary(Icon::Network,name)};
+                                        let selected = self.login.provider == id;
+                                        let colors = wiz_ui::palette(ui.ctx());
+                                        let button = egui::Button::new(name)
+                                            .selected(selected)
+                                            .frame(true)
+                                            .stroke(egui::Stroke::new(1.0_f32, if selected { colors.accent } else { colors.line }))
+                                            .min_size(egui::vec2(94.,32.));
                                         if ui.add(button).clicked() && self.login.provider!=id{
                                             self.login.choose(id);
                                             self.confirm=Confirm::None;
@@ -472,7 +447,9 @@ impl Desk {
                                         }
                                     }
                                 });
-                                if self.login.provider!=0 {
+                                if self.login.provider==0 {
+                                    ui.small(tr("Choose your provider to see sign-in options. Use Custom for another IMAP server.","Välj din leverantör för att se inloggningsalternativ. Välj Eget för en annan IMAP-server."));
+                                } else {
                                     ui.add_space(6.);
                                     self.login.fields(ui,sv);
                                     ui.add_space(5.);
@@ -505,6 +482,24 @@ mod tests {
         login.account.email = "sample@example.invalid".into();
         login.secret = Zeroizing::new("temporary".to_owned());
         login
+    }
+
+    #[test]
+    fn invalid_sender_and_outgoing_host_fail_before_credentials_leave_the_form() {
+        let mut login = setup(CUSTOM);
+        login.account.imap_host = "imap.example.invalid".into();
+        login.account.smtp_host = "https://smtp.example.invalid".into();
+        assert!(login.submit().is_err());
+        assert!(login.secret.is_empty());
+        login.account.smtp_host = "smtp.example.invalid".into();
+        for invalid in [
+            "\ruser@example.invalid",
+            "user\u{202e}@example.invalid",
+            "user@invalid..domain",
+        ] {
+            login.account.email = invalid.into();
+            assert!(login.ready_account_with_password("fake").is_err());
+        }
     }
 
     #[test]

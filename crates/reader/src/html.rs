@@ -222,7 +222,9 @@ pub(super) fn extract(raw: &str) -> Result<String> {
         match token.map_err(|_| "Unable to read this HTML message.")? {
             Token::StartTag(tag) => {
                 if !suppressed.is_empty() || hidden(&tag) {
-                    if !tag.self_closing && !void(&tag.name) {
+                    // A trailing slash does not close an ordinary HTML element.
+                    // Keep its text suppressed until the corresponding end tag.
+                    if !void(&tag.name) {
                         if suppressed.len() == MAX_LEVELS {
                             return Err("HTML nesting exceeds the preview limit.");
                         }

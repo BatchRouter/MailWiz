@@ -15,7 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 const MAX_BATCH: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Account {
     pub email: String,
@@ -43,6 +43,56 @@ impl Default for Account {
     }
 }
 
+impl Account {
+    /// Keep the browser credential destinations identical in setup and delivery.
+    pub fn browser(microsoft: bool, email: &str) -> Self {
+        let (imap, smtp, port) = if microsoft {
+            let domain = email.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
+            let consumer = matches!(
+                domain.split('.').next(),
+                Some("hotmail" | "live" | "outlook" | "msn")
+            );
+            (
+                "outlook.office365.com",
+                if consumer {
+                    "smtp-mail.outlook.com"
+                } else {
+                    "smtp.office365.com"
+                },
+                587,
+            )
+        } else {
+            ("imap.gmail.com", "smtp.gmail.com", 465)
+        };
+        Self {
+            email: email.into(),
+            imap_host: imap.into(),
+            smtp_host: smtp.into(),
+            smtp_port: port,
+            oauth: true,
+            ..Default::default()
+        }
+    }
+
+    /// Validate both endpoints before requesting or using a credential.
+    pub fn validate(&self) -> Result<(), String> {
+        validate_mailbox(&self.email)?;
+        check_host(&self.imap_host, self.imap_port)?;
+        check_host(&self.smtp_host, self.smtp_port)?;
+        if !matches!(self.smtp_port, 465 | 587) {
+            return Err("Use SMTP port 465 for TLS or 587 for required STARTTLS.".into());
+        }
+        if self.oauth
+            && ![false, true]
+                .into_iter()
+                .any(|ms| *self == Self::browser(ms, &self.email))
+        {
+            return Err("Choose Gmail or Outlook again to use browser sign-in.".into());
+        }
+        Ok(())
+    }
+}
+
 /// A bounded snapshot of the latest 25 messages. MIME bytes remain untrusted.
 #[derive(Default)]
 pub struct Preview {
@@ -51,6 +101,7 @@ pub struct Preview {
 }
 
 fn login<'a>(account: &'a Account, secret: &str) -> Result<&'a str, String> {
+    account.validate()?;
     let username = if account.username.is_empty() {
         &account.email
     } else {
@@ -91,13 +142,20 @@ pub fn fetch(account: &Account, secret: &str) -> Result<Vec<Vec<u8>>, String> {
 
 /// Include the number of messages skipped due to size or mailbox changes.
 pub fn fetch_with_stats(account: &Account, secret: &str) -> Result<Preview, String> {
-    check_host(&account.imap_host, account.imap_port)?;
     let user = login(account, secret)?;
     inbox::fetch(account, user, secret)
 }
 
+/// Validate the same bare address used for sign-in and the SMTP envelope.
+pub fn validate_mailbox(address: &str) -> Result<(), String> {
+    mailbox(address).map(drop)
+}
+
 fn mailbox(address: &str) -> Result<Address, String> {
-    if address.len() > 254 || address.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if address.len() > 254 || address.chars().any(|c| {
+        c.is_control() || c.is_whitespace()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    }) {
         return Err("Enter one email address without a display name.".into());
     }
     address
@@ -116,6 +174,18 @@ fn recipients(input: &str, required: bool) -> Result<Vec<Address>, String> {
         .split(',')
         .map(|value| mailbox(value.trim_matches(' ')))
         .collect()
+}
+
+/// Preflight a draft using the same MIME and envelope checks as submission.
+pub fn validate_message(
+    from: &str,
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(), String> {
+    message(from, to, cc, bcc, subject, body).map(drop)
 }
 
 fn message(
@@ -161,7 +231,6 @@ fn smtp_builder(
     secret: &str,
 ) -> Result<lettre::transport::smtp::SmtpTransportBuilder, String> {
     let host = &account.smtp_host;
-    check_host(host, account.smtp_port)?;
     let user = login(account, secret)?;
     let builder = match account.smtp_port {
         465 => SmtpTransport::relay(host),
@@ -230,6 +299,8 @@ mod tests {
     fn passwords_and_server_names_reject_command_or_endpoint_injection() {
         let account = Account {
             email: FROM.into(),
+            imap_host: "imap.example.invalid".into(),
+            smtp_host: "smtp.example.invalid".into(),
             ..Default::default()
         };
         assert_eq!(login(&account, "demo").unwrap(), FROM);
@@ -248,6 +319,55 @@ mod tests {
         }
         assert!(check_host("imap.example.invalid", 993).is_ok());
         assert!(check_host("imap.example.invalid", 0).is_err());
+    }
+
+    #[test]
+    fn browser_credentials_require_exact_provider_settings_for_both_protocols() {
+        for microsoft in [false, true] {
+            let account = Account::browser(microsoft, FROM);
+            assert_eq!(login(&account, "synthetic").unwrap(), FROM);
+            assert!(smtp_builder(&account, "synthetic").is_ok());
+            for change in [
+                Account {
+                    imap_host: "imap.example.invalid".into(),
+                    ..account.clone()
+                },
+                Account {
+                    smtp_host: "smtp.example.invalid".into(),
+                    ..account.clone()
+                },
+                Account {
+                    imap_port: 143,
+                    ..account.clone()
+                },
+                Account {
+                    smtp_port: if microsoft { 465 } else { 587 },
+                    ..account.clone()
+                },
+                Account {
+                    username: "other@example.invalid".into(),
+                    ..account.clone()
+                },
+            ] {
+                assert!(login(&change, "synthetic").is_err());
+                assert!(smtp_builder(&change, "synthetic").is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn preflight_rejects_hidden_address_controls_across_the_envelope() {
+        assert!(validate_message(FROM, TO, TO, TO, "Hello", "Hi").is_ok());
+        for hidden in [
+            '\u{ad}', '\u{61c}', '\u{202e}', '\u{200b}', '\u{2066}', '\u{feff}',
+        ] {
+            let text = format!("u{hidden}ser@example.invalid");
+            assert!(validate_mailbox(&text).is_err());
+            assert!(validate_message(&text, TO, "", "", "", "").is_err());
+            assert!(validate_message(FROM, &text, "", "", "", "").is_err());
+            assert!(validate_message(FROM, TO, &text, "", "", "").is_err());
+            assert!(validate_message(FROM, TO, "", &text, "", "").is_err());
+        }
     }
 
     #[test]
@@ -323,6 +443,7 @@ mod tests {
     fn credentials_and_custom_tls_settings_stay_off_the_wire_for_unsafe_ports() {
         let mut account = Account {
             email: FROM.into(),
+            imap_host: "imap.example.invalid".into(),
             smtp_host: "smtp.example.invalid".into(),
             ..Default::default()
         };
@@ -335,7 +456,7 @@ mod tests {
                 account.smtp_port = port;
                 account.oauth = oauth;
                 // Builder validation only. The transport is dropped before opening any socket.
-                assert!(smtp_builder(&account, "fake").is_ok());
+                assert_eq!(smtp_builder(&account, "fake").is_ok(), !oauth);
             }
         }
     }
@@ -350,6 +471,7 @@ mod tests {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let account = Account {
             email: FROM.into(),
+            imap_host: "imap.example.invalid".into(),
             smtp_host: "127.0.0.1".into(),
             smtp_port: 587,
             ..Default::default()

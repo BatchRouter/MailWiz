@@ -2,11 +2,23 @@ use super::*;
 use crate::ui::{avatar, date, sender, title};
 use egui::{Align, Layout, RichText, ScrollArea, Ui};
 use wiz_ui::{SearchField, fonts, icons, palette};
+// Bound the preview before layout and search, including messages without paragraph breaks.
+fn preview(text: &str) -> (&str, bool) {
+    let end = text.floor_char_boundary(128_000);
+    let prefix = &text[..end];
+    let shown = prefix
+        .match_indices("\n\n")
+        .nth(2047)
+        .map_or(prefix, |(i, _)| &prefix[..i]);
+    (shown, shown.len() < text.len())
+}
+
 impl Desk {
     pub(super) fn read(&mut self, ui: &mut Ui, i: usize, split: bool) {
         let p = palette(ui.ctx());
         let sv = self.p.appearance.sv;
         let compact = ui.available_width() < 570.;
+        let mut focus_find = false;
         ui.horizontal(|ui| {
             if !split
                 && ui
@@ -14,6 +26,8 @@ impl Desk {
                     .clicked()
             {
                 self.full = false;
+                self.confirm = Confirm::None;
+                self.search_body = false;
             }
             if ui
                 .add(Button::secondary(Icon::Back, t(sv, "Reply", "Svara")))
@@ -56,6 +70,7 @@ impl Desk {
                         .clicked()
                     {
                         find = true;
+                        focus_find = true;
                         ui.close()
                     }
                     if ui.button(t(sv, "Copy message", "Kopiera text")).clicked() {
@@ -159,7 +174,13 @@ impl Desk {
                 if move_out {
                     self.full = false;
                     self.selected = None;
-                    self.confirm = Confirm::None
+                    self.confirm = Confirm::None;
+                    self.search_body = false;
+                    self.body_query.clear();
+                }
+                if changed && !move_out {
+                    // A read, star or tag edit can remove the open message from the active filter.
+                    self.full = true;
                 }
                 if move_out || changed {
                     self.dirty()
@@ -177,7 +198,9 @@ impl Desk {
                     "Radera den lokala kopian?",
                 ));
                 if ui.button(t(sv, "Cancel", "Avbryt")).clicked() {
-                    self.confirm = Confirm::None
+                    self.confirm = Confirm::None;
+                    self.search_body = false;
+                    self.body_query.clear();
                 }
                 remove = ui.button(t(sv, "Delete", "Radera")).clicked();
             });
@@ -195,25 +218,39 @@ impl Desk {
         let item = &self.p.mail[i];
         let d = &item.data;
         let a = &self.p.appearance;
+        let (body, shortened) = preview(&d.body);
+        let mut filter = String::new();
         if self.search_body {
             ui.horizontal(|ui| {
-                ui.add(
+                let field = ui.add(
                     SearchField::new(
                         &mut self.body_query,
                         t(sv, "Find in message", "Sök i meddelande"),
                     )
                     .width((ui.available_width() - 105.).max(90.)),
                 );
-                if !self.body_query.is_empty() {
-                    ui.label(
-                        d.body
-                            .to_lowercase()
-                            .matches(&self.body_query.to_lowercase())
-                            .count()
-                            .to_string(),
-                    );
+                if focus_find {
+                    field.request_focus();
                 }
-                if ui.add(Button::icon(Icon::Close, "Close")).clicked() {
+                filter = self.body_query.to_lowercase();
+                if !filter.is_empty() {
+                    let hits = body
+                        .split("\n\n")
+                        .map(|para| para.to_lowercase().matches(&filter).count())
+                        .sum::<usize>();
+                    ui.label(hits.to_string()).on_hover_text(t(
+                        sv,
+                        "Matches in displayed text",
+                        "Träffar i visad text",
+                    ));
+                }
+                if ui
+                    .add(Button::icon(
+                        Icon::Close,
+                        t(sv, "Close search", "Stäng sökning"),
+                    ))
+                    .clicked()
+                {
                     self.search_body = false;
                 }
             });
@@ -277,7 +314,7 @@ impl Desk {
                             Icon::Calendar,
                             t(sv, "Add invitation to calendar", "Lägg till i kalender"),
                         ))
-                        .on_hover_text("Local event only. No reply is sent.")
+                        .on_hover_text(t(sv, "Local event only. No reply is sent.", "Endast lokal händelse. Inget svar skickas."))
                         .clicked()
                 {
                     add = true;
@@ -298,29 +335,19 @@ impl Desk {
                 }
                 ui.add_space(9.);
                 ui.scope(|ui| {
-                    let filter = self.body_query.to_lowercase();
                     ui.spacing_mut().item_spacing.y = a.line_spacing;
-                    let mut lines = d.body.split("\n\n");
-                    let mut shown = 0;
-                    for para in lines.by_ref().take(2048) {
-                        shown += para.len();
-                        if shown > 128_000 {
-                            break;
-                        }
-                        let highlight = self.search_body
-                            && !filter.is_empty()
-                            && para.to_lowercase().contains(&filter);
+                    for para in body.split("\n\n") {
+                        let highlight = !filter.is_empty() && para.to_lowercase().contains(&filter);
                         let mut text = RichText::new(para).size(a.body_size).color(p.text);
                         if highlight {
                             text = text.background_color(p.active);
                         }
                         ui.add(egui::Label::new(text).wrap().selectable(true));
-                        ui.add_space(a.line_spacing);
                     }
-                    if shown > 128_000 || lines.next().is_some() {
+                    if shortened {
                         ui.colored_label(
                             p.warning,
-                            "Long message shortened. Use Copy message for the complete text.",
+                            t(sv, "Long message shortened. Use Copy message for the complete text.", "Långt meddelande förkortat. Välj Kopiera text för hela meddelandet."),
                         );
                     }
                     if d.body.is_empty() {
@@ -353,5 +380,29 @@ impl Desk {
             let data = d.calendar.clone();
             self.import(&data)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview;
+
+    #[test]
+    fn long_first_paragraph_keeps_a_readable_unicode_prefix() {
+        let body = format!("{}ö and more", "x".repeat(127_999));
+        let (shown, shortened) = preview(&body);
+        assert!(shortened);
+        assert_eq!(shown, &body[..127_999]);
+        assert_eq!(preview("hello\n\nworld"), ("hello\n\nworld", false));
+    }
+
+    #[test]
+    fn paragraph_limit_only_warns_when_text_is_omitted() {
+        let at_limit = format!("{}end", "abc\n\n".repeat(2047));
+        assert_eq!(preview(&at_limit), (at_limit.as_str(), false));
+        assert_eq!(
+            preview(&format!("{at_limit}\n\nmore")),
+            (at_limit.as_str(), true)
+        );
     }
 }

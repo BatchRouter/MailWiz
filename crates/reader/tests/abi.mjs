@@ -43,6 +43,8 @@ function run(raw) {
 
 const [msg] = run("From: Dev <dev@example.test>\r\nSubject: Wash\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<h2>Check</h2><script>hidden</script><img src='http://localhost:81/tracker'><a href='https://actual.example.test'>label</a>");
 assert.deepEqual(msg, {from:"Dev <dev@example.test>", subject:"Wash", body:"Check\nlabel [https://actual.example.test]", html:true, attachments:[], id:"", date:"", to:"", calendar:""});
+const [hidden] = run("Subject: Hidden\nContent-Type: text/html\n\n<div hidden/>bait</div><script/>unwanted()</script><p>Visible</p>");
+assert.equal(hidden.body, "Visible");
 assert.equal(typeof run("nonsense"), "string");
 assert.equal(run("From a@example.test Sun Apr 25 01:00:00 2021\nSubject: A\n\nHi\n".repeat(4)).length, 4);
 const eml = "Subject: Apple\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nÅmål";

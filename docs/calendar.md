@@ -8,12 +8,12 @@ Choose **New event**, enter a title, optional location and either **All day** or
 
 Add a calendar file explicitly. Review each invitation’s source before adding it. MailWiz copies event dates, start and end times, titles, locations and identifiers into the local calendar. Opening a message does not send an RSVP. Imported alarms, organizer and attendee addresses, URLs, attachments, alternate HTML and custom actions are discarded. Text fields display as plain labels. Nothing in an event triggers a network request or opens a file.
 
-An import selects the first new event. Reimporting an event with the same UID leaves the original intact. Matching dates, title and location also suppress a duplicate with a different identifier. For a changed invitation, verify the sender and details independently before removing the old event. Cancellations and replies cannot delete or update the calendar. No cloud synchronization is configured.
+An import selects the first new event unless you have an event draft open. Your draft keeps its selected date, and importing new events clears any pending removal confirmation. Reimporting an event with the same UID leaves the original intact. Matching dates, title and location also suppress a duplicate with a different identifier. For a changed invitation, verify the sender and details independently before removing the old event. Cancellations and replies cannot delete or update the calendar. No cloud synchronization is configured.
 
 ## Dates and portability
 
 - All-day events retain their dates. A Monday start and Thursday end includes Monday through Wednesday.
-- UTC timestamps and recognized IANA time zones such as `Europe/Stockholm` display in the device’s time zone. Exports represent these instants in UTC.
+- UTC timestamps and recognized IANA time zones such as `Europe/Stockholm` display in the device’s time zone. Exports represent these instants in UTC. Dates require four year digits and two digits each for the month and day. Both the original year and the UTC year must fall between 0001 and 9999.
 - A time without a zone, including one created here, follows the device’s local clock. A 09:00 floating event reads 09:00 after travel. A named zone with a missing or ambiguous clock reading during a daylight-saving transition requires export in UTC from the source.
 - Choose an iCalendar file with individual events and explicit end dates or times when available. Convert recurrence rules to individual events before import. Custom time zone definitions and Windows-specific zone names may need conversion to UTC. The importer rejects unsupported recurrence rules, duration-only spans and malformed records together to prevent a partial import.
 - Export produces a UTF-8 iCalendar file for the entire local calendar. It includes event identifiers and locations. Check those details before sharing it. Save the original invitation for information outside the supported fields.
