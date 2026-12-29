@@ -5,7 +5,10 @@ use oauth2::{
     AuthType, ClientId, ClientSecret, HttpRequest, RefreshToken, SyncHttpClient, TokenResponse,
     basic::{BasicClient, BasicTokenResponse, BasicTokenType},
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+#[path = "vault.rs"]
+mod vault;
 use std::time::{Duration, Instant, SystemTime};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -19,7 +22,11 @@ const MISMATCH: &str = "Sign-in settings changed. Reconnect this mailbox in Acco
 pub struct Session(Arc<Credentials>);
 
 enum Credentials {
-    Password(Secret),
+    Password {
+        secret: Secret,
+        // Session::password predates account selection. Bind its first use across all clones.
+        email: OnceLock<Secret>,
+    },
     Browser {
         microsoft: bool,
         email: String,
@@ -34,6 +41,7 @@ struct Browser {
 
 struct Renewal {
     id: String,
+    bundled: bool,
     secret: Secret,
     token: Secret,
 }
@@ -93,7 +101,10 @@ impl Grant {
         }
         if !renew || lifetime.is_none() {
             refresh = None;
-        } else if refresh.as_ref().is_some_and(|v| !valid(v)) {
+        } else if refresh
+            .as_ref()
+            .is_some_and(|v| !valid(v) || **v == *access)
+        {
             return Err(EXCHANGE_FAILED.into());
         }
         Ok(Self {
@@ -107,7 +118,10 @@ impl Grant {
 
 impl Session {
     pub fn password(secret: Secret) -> Self {
-        Self(Arc::new(Credentials::Password(secret)))
+        Self(Arc::new(Credentials::Password {
+            secret,
+            email: OnceLock::new(),
+        }))
     }
 
     /// Run on the sign-in worker. Renewal applies only to this authorization.
@@ -126,6 +140,7 @@ impl Session {
     pub(super) fn browser(app: Registration<'_>, mut grant: Grant) -> Self {
         let renewal = grant.refresh.take().map(|token| Renewal {
             id: app.id.to_owned(),
+            bundled: app.bundled,
             secret: Secret::new(app.secret.to_owned()),
             token,
         });
@@ -140,20 +155,43 @@ impl Session {
     /// Use None for password sessions, Some(false) for Google and Some(true) for Microsoft.
     /// This operation never opens a browser or retries a mail operation.
     pub fn credential(&self, microsoft: Option<bool>, email: &str) -> Result<Secret, String> {
-        self.obtain(microsoft, email, &|request: HttpRequest| {
-            let client = http_client().map_err(|_| std::io::Error::other("No HTTPS client"))?;
-            exchange(&client, request)
-        })
+        self.credential_before_renew(microsoft, email, || Ok(()))
     }
 
+    /// The host can retire a saved credential immediately before rotation. The
+    /// callback runs once under the grant lock, on the worker. Never call back
+    /// into this session from the callback. A failed callback cancels the request.
+    pub fn credential_before_renew(
+        &self,
+        microsoft: Option<bool>,
+        email: &str,
+        before: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Secret, String> {
+        self.obtain_with(microsoft, email, &https, before)
+    }
+
+    #[cfg(test)]
     pub(super) fn obtain(
         &self,
         provider: Option<bool>,
         address: &str,
         transport: &impl SyncHttpClient,
     ) -> Result<Secret, String> {
+        self.obtain_with(provider, address, transport, || Ok(()))
+    }
+
+    fn obtain_with(
+        &self,
+        provider: Option<bool>,
+        address: &str,
+        transport: &impl SyncHttpClient,
+        before: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Secret, String> {
         match self.0.as_ref() {
-            Credentials::Password(password) if provider.is_none() => Ok(password.clone()),
+            Credentials::Password { secret, email } if provider.is_none() => {
+                vault::bind_password(email, address)?;
+                Ok(secret.clone())
+            }
             Credentials::Browser {
                 microsoft,
                 email,
@@ -162,11 +200,16 @@ impl Session {
                 // Hold the lock across the bounded request so concurrent workers cannot
                 // race to redeem the same renewal token.
                 let mut browser = state.lock().map_err(|_| RECONNECT)?;
-                browser.access(*microsoft, transport)
+                browser.access(*microsoft, transport, before)
             }
             _ => Err(MISMATCH.into()),
         }
     }
+}
+
+fn https(request: HttpRequest) -> std::io::Result<oauth2::HttpResponse> {
+    let client = http_client().map_err(|_| std::io::Error::other("No HTTPS client"))?;
+    exchange(&client, request)
 }
 
 impl Browser {
@@ -174,6 +217,7 @@ impl Browser {
         &mut self,
         microsoft: bool,
         transport: &impl SyncHttpClient,
+        before: impl FnOnce() -> Result<(), String>,
     ) -> Result<Secret, String> {
         if self.grant.access.is_empty() {
             return Err(RECONNECT.into());
@@ -181,9 +225,11 @@ impl Browser {
         let elapsed = self.grant.issued.elapsed();
         if let Some(lifetime) = self.grant.lifetime {
             let early = Duration::from_secs(60).min(lifetime / 4);
-            if elapsed >= lifetime - early
-                && let Some(mut renewal) = self.renewal.take()
-            {
+            if elapsed >= lifetime - early && self.renewal.is_some() {
+                before().map_err(
+                    |_| "Could not update saved sign-in. Check Accounts before trying again.",
+                )?;
+                let mut renewal = self.renewal.take().ok_or(RECONNECT)?;
                 // A failed request could already have rotated the credential. Require
                 // interactive reconnect instead of silently resubmitting it.
                 let mut grant = renewal.exchange(microsoft, transport).inspect_err(|_| {
@@ -221,7 +267,11 @@ impl Renewal {
         let result = client.exchange_refresh_token(&token).request(transport);
         *self.token = token.into_secret();
         let response = result.map_err(|_| RENEW_FAILED)?;
-        Grant::checked(response, issued, true).map_err(|_| RENEW_FAILED.into())
+        let grant = Grant::checked(response, issued, true).map_err(|_| RENEW_FAILED)?;
+        if *grant.access == *self.token {
+            return Err(RENEW_FAILED.into());
+        }
+        Ok(grant)
     }
 }
 

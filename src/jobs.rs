@@ -26,6 +26,7 @@ pub struct Job {
     pub name: String,
     pub rx: Receiver<Output>,
     pub can_close: bool,
+    pub restoring: bool,
 }
 impl Job {
     /// Closing the process may abandon a sign-in. No mail has been sent and
@@ -59,6 +60,7 @@ impl Job {
             name: name.to_owned(),
             rx,
             can_close: false,
+            restoring: false,
         }
     }
 }
@@ -97,21 +99,28 @@ pub fn open(path: &Path) -> Output {
         0,
     ))
 }
-fn credential(a: &Account, session: &Session) -> Result<Secret, String> {
+fn credential(
+    a: &Account,
+    session: &Session,
+    saved: Option<crate::remember::Saved>,
+) -> Result<Secret, String> {
     // Reject a modified destination before a token can be read or refreshed.
     a.validate()?;
+    if let Some(saved) = saved {
+        return saved.credential(a, session);
+    }
     session.credential(
         a.oauth.then(|| *a == Account::browser(true, &a.email)),
         &a.email,
     )
 }
 pub fn connect(a: Account, s: Session, public_id: String) -> Output {
-    let auth = credential(&a, &s)?;
+    let auth = credential(&a, &s, None)?;
     let (items, skipped) = fetch(&a, &auth)?;
     Ok(Change::SignedIn(a, s, public_id, items, skipped))
 }
-pub fn sync(a: Account, s: Session) -> Output {
-    let auth = credential(&a, &s)?;
+pub fn sync(a: Account, s: Session, saved: Option<crate::remember::Saved>) -> Output {
+    let auth = credential(&a, &s, saved)?;
     let (items, skipped) = fetch(&a, &auth)?;
     Ok(Change::Mail(items, skipped))
 }
@@ -140,11 +149,11 @@ fn fetch(a: &Account, s: &str) -> Result<(Vec<Item>, usize), String> {
     }
     Ok((msgs, skipped))
 }
-pub fn send(a: Account, s: Session, d: Draft) -> Output {
+pub fn send(a: Account, s: Session, d: Draft, saved: Option<crate::remember::Saved>) -> Output {
     if a.email != d.from {
         return Err("Sender changed. Review the draft.".into());
     }
-    let auth = match credential(&a, &s) {
+    let auth = match credential(&a, &s, saved) {
         Ok(auth) => auth,
         Err(reason) => return Ok(Change::BeforeSmtp(d, reason)),
     };

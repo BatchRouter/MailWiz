@@ -316,8 +316,9 @@ impl Desk {
             return;
         }
         let name = t(self.p.appearance.sv, "Sending…", "Skickar…");
+        let saved = self.saved_access(&sender);
         self.job = Some(Job::start(ctx, name, move || {
-            jobs::send(sender, auth, draft)
+            jobs::send(sender, auth, draft, saved)
         }));
     }
 

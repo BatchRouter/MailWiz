@@ -9,9 +9,11 @@ mod jobs;
 mod people;
 mod read;
 mod refresh;
+mod remember;
 mod sandbox;
 mod store;
 mod submission;
+mod vault;
 use submission::Submission;
 mod ui;
 use eframe::egui::{self, Key};
@@ -82,6 +84,7 @@ enum Confirm {
     Delete(String),
     Discard,
     Remove(usize),
+    Remember(usize),
 }
 struct Desk {
     p: Profile,
@@ -380,6 +383,7 @@ impl Desk {
             }
             Err(_) => Err("Task stopped unexpectedly".into()),
         };
+        let restoring = job.restoring;
         self.job = None;
         if let Some(plan) = self.refresh.take() {
             self.refreshed(ctx, plan, result);
@@ -406,6 +410,14 @@ impl Desk {
                 }
             }
             Ok(Change::SignedIn(a, s, public_id, batch, skipped)) => {
+                // An interactive login must not silently replace remembered
+                // credentials, even when it uses the same mailbox address.
+                if !restoring
+                    && let Some(i) = self.p.accounts.iter().position(|old| old.email == a.email)
+                    && !self.remove_access(i)
+                {
+                    return;
+                }
                 self.login = Login::default();
                 self.sessions.insert(a.email.clone(), s);
                 self.account = Some(a.email.clone());
