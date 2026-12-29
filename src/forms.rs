@@ -80,7 +80,14 @@ fn recipient(
         egui::Popup::close_id(ui.ctx(), id);
         return changed;
     }
+    // A pointer press can focus the text box a frame before its click.
+    // Do not let the release of that same click dismiss the suggestions.
     popup
+        .close_behavior(if response.clicked() {
+            egui::PopupCloseBehavior::IgnoreClicks
+        } else {
+            egui::PopupCloseBehavior::CloseOnClick
+        })
         .open_memory(active.then_some(egui::SetOpenCommand::Bool(true)))
         .show(|ui| {
             ui.set_width((response.rect.width() - 24.).clamp(170., 465.));
