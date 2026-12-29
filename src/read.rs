@@ -312,7 +312,7 @@ impl Desk {
                     && ui
                         .add(Button::secondary(
                             Icon::Calendar,
-                            t(sv, "Add invitation to calendar", "Lägg till i kalender"),
+                            t(sv, "Review invitation", "Granska inbjudan"),
                         ))
                         .on_hover_text(t(sv, "Local event only. No reply is sent.", "Endast lokal händelse. Inget svar skickas."))
                         .clicked()

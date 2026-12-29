@@ -396,6 +396,14 @@ impl Desk {
             if !self.p.saved.is_empty() {
                 ui.add_space(12.);
                 ui.label(t(sv, "Saved searches", "Sparade sökningar"));
+                ui.small(t(
+                    sv,
+                    "Search All mail for the current account selection.",
+                    "Sök i All e-post för valda konton.",
+                ));
+                if self.p.appearance.unread_only {
+                    ui.small(t(sv, "Unread only is on.", "Endast olästa är aktivt."));
+                }
                 for q in self.p.saved.clone() {
                     if nav(
                         ui,
@@ -451,6 +459,7 @@ impl Desk {
             );
             panel.show_inside(ui, |ui| {
                 let mut refresh_rows = false;
+                let was_oldest = self.oldest;
                 ui.horizontal(|ui| {
                     if !wide || !self.p.appearance.sidebar {
                         ui.menu_button(t(sv, "Folders", "Mappar"), |ui| {
@@ -502,6 +511,9 @@ impl Desk {
                 if response.changed() || refresh_rows {
                     rows = self.visible();
                     self.reset_selection(&rows);
+                } else if was_oldest != self.oldest {
+                    // Sorting changes only the list order. Keep the open message and reader state.
+                    self.sort_by_date(&mut rows);
                 }
                 ui.add_space(7.);
                 if self.filtered() {
@@ -673,10 +685,14 @@ impl Desk {
             t(sv, "With attachments", "Med bilagor"),
         )
         .changed();
-        changed |=
-            wiz_ui::checkbox(ui, &mut self.oldest, t(sv, "Oldest first", "Äldst först")).changed();
+        let _ = wiz_ui::checkbox(ui, &mut self.oldest, t(sv, "Oldest first", "Äldst först"));
         ui.separator();
         if !self.query.trim().is_empty() {
+            ui.small(t(
+                sv,
+                "Only the search text is saved.",
+                "Endast söktexten sparas.",
+            ));
             let saved = self.p.saved.contains(&self.query);
             let label = if saved {
                 t(sv, "Remove saved search", "Ta bort sparad sökning")
@@ -702,8 +718,8 @@ impl Desk {
             }
         }
         if ui.button(t(sv, "Clear filters", "Rensa filter")).clicked() {
+            changed |= self.filtered();
             self.clear_filters();
-            changed = true;
             ui.close();
         }
         ui.separator();
@@ -730,10 +746,23 @@ impl Desk {
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
-        if self.oldest {
-            rows.reverse()
-        }
+        self.sort_by_date(&mut rows);
         rows
+    }
+
+    fn sort_by_date(&self, rows: &mut [usize]) {
+        use std::cmp::Ordering;
+
+        // Stable ties retain mailbox order. Undated messages go last in either direction.
+        rows.sort_by(|&left, &right| {
+            match (self.p.mail[left].timestamp, self.p.mail[right].timestamp) {
+                (Some(a), Some(b)) if self.oldest => a.cmp(&b),
+                (Some(a), Some(b)) => b.cmp(&a),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+        });
     }
     fn row(&self, ui: &mut Ui, i: usize, h: f32) -> bool {
         let p = palette(ui.ctx());
@@ -849,6 +878,42 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn date_order_uses_instants_across_accounts_and_keeps_undated_mail_last() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        desk.p.mail = [
+            ("", "bad date"),
+            ("work@example.invalid", "2026-03-02T10:00:00+02:00"),
+            ("home@example.invalid", "2026-03-02T08:30:00Z"),
+            ("", ""),
+            ("", "2026-03-02T08:00:00Z"),
+            ("work@example.invalid", "2026-03-01T22:00:00-03:00"),
+        ]
+        .into_iter()
+        .map(|(account, date)| {
+            Item::new(
+                sandbox::Letter {
+                    date: date.into(),
+                    ..Default::default()
+                },
+                account,
+            )
+        })
+        .collect();
+        let mut rows = desk.visible();
+        assert_eq!(rows, [2, 1, 4, 5, 0, 3]);
+        desk.select(2);
+        desk.oldest = true;
+        desk.sort_by_date(&mut rows);
+        assert_eq!(rows, [5, 1, 4, 2, 0, 3]);
+        assert_eq!(desk.visible(), rows);
+        assert_eq!(desk.selected, Some(2));
+        assert!(desk.full);
+        desk.account = Some("work@example.invalid".into());
+        assert_eq!(desk.visible(), [5, 1]);
+    }
 
     #[test]
     fn filtering_resets_the_reader_and_cancels_pending_delete() {

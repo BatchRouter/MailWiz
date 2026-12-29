@@ -204,11 +204,13 @@ impl Appearance {
                     "font",
                     "size",
                     "width",
+                    "paragraph spacing",
                     "line spacing",
                     "body",
                     "message",
                     "teckenstorlek",
                     "typsnitt",
+                    "styckeavstånd",
                     "radavstånd",
                     "bredd",
                     "meddelande",
@@ -355,7 +357,7 @@ impl Appearance {
                     );
                     level(
                         ui,
-                        t("Line spacing", "Radavstånd"),
+                        t("Paragraph spacing", "Styckeavstånd"),
                         &mut self.line_spacing,
                         LINE_SPACING,
                         1.,
@@ -600,14 +602,14 @@ mod tests {
             vec![key(egui::Key::F, egui::Modifiers::COMMAND)],
         );
         frame(&mut prefs, vec![egui::Event::Text("spacing".to_string())]);
-        assert!(frame(&mut prefs, vec![]).contains("Line spacing"));
+        assert!(frame(&mut prefs, vec![]).contains("Paragraph spacing"));
         frame(&mut prefs, vec![egui::Event::Text("xyz".to_string())]);
         assert!(frame(&mut prefs, vec![]).contains("No settings match"));
         frame(
             &mut prefs,
             vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
         );
-        assert!(frame(&mut prefs, vec![]).contains("Line spacing"));
+        assert!(frame(&mut prefs, vec![]).contains("Paragraph spacing"));
     }
 
     #[test]

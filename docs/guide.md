@@ -10,9 +10,11 @@ MailWiz keeps a readable local representation. It discards the original MIME byt
 
 ## Connect an account
 
-Choose **Accounts** in the header or **Add account** in the sidebar. Select Gmail, Outlook, iCloud, Yahoo, Fastmail or Custom. The preview does not include Google or Microsoft application credentials. Browser sign-in requires a registered desktop application. Follow the [provider guide](providers.md). For accounts that support app passwords, generate a dedicated one through the provider. Never put a personal password, access token or app secret into an issue.
+Choose **Accounts** in the header or **Add account** in the sidebar. Type an address for a local suggestion. Check the selection or choose Gmail, Outlook, iCloud, Yahoo, Fastmail or Custom. The preview does not include Google or Microsoft application credentials. Browser sign-in requires a registered desktop application. Follow the [provider guide](providers.md). For accounts that support app passwords, generate a dedicated one through the provider. Never put a personal password, access token or app secret into an issue.
 
 A successful sign-in reads up to 25 recent messages from INBOX. Select an account and choose **Check inbox** to refresh it. Each connection is explicit. Use the unified inbox to search across downloaded messages. Under **All accounts**, **Check inbox** checks all signed-in accounts in sequence. An unavailable account does not block the rest. The reader keeps your current selection. **On this device** shows imported messages. Sign out from Accounts to drop a local session. Forgetting the account removes its settings and leaves downloaded mail available. Use the provider's own security page to revoke a grant.
+
+Checks are manual by default. Once connected, open **Accounts** and choose **5 min**, **15 min** or **30 min** under **Check all connected inboxes**. MailWiz starts a timed check only while you are viewing mail. The check covers all signed-in accounts even when you are looking at just one. Missed intervals coalesce into one check. Select **Manual** to stop. A failed check, a new connection, signing out of every account or closing MailWiz resets this preference.
 
 The [network adapter](delivery.md) uses IMAP over TLS and sends plain text through TLS-protected SMTP. Local read, snooze, archive, tag and trash actions do not change the provider's mailbox. This preview has no background server sync, push, server-side deletion or Sent-folder upload. A removed local message can return on the next refresh.
 
@@ -26,15 +28,17 @@ Search applies to the current account and folder. Select **All mail** to include
 | `is:unread -has:attachment` | Unread, without an attachment |
 | `is:starred has:invite` | Starred invitations |
 | `tag:travel after:2026-01-01` | Labeled items after the specified date |
-| `to:alex before:2027-01-01` | Recipient and message date |
+| `to:alex before:2027-01-01` | To field and message date |
 
-Choose the filter icon next to **Check inbox** to save a search, show unread messages, require an attachment or reverse the list. Reopen saved searches from the sidebar. Clear filters when mail seems missing. Use the pin to star a message. **More** contains read status, find in message, copy, snooze and a local label. Snoozing hides a message from Inbox for 24 hours. Trash is restorable. Permanent removal requires confirmation and only affects the local copy.
+Date filters use the date in the message header and exclude the stated boundary. Sorting uses the complete timestamp including its UTC offset. The displayed time is local. The To filter excludes Cc and Bcc.
+
+Choose the filter icon next to **Check inbox** to save a search, show unread messages, require an attachment or sort by message date. Messages without usable dates appear last in either direction. A saved search stores the text alone. Reopen it from the sidebar to search **All mail** within your current account selection. The unread preference still applies. Clear filters when mail seems missing. Use the pin to star a message. **More** contains read status, find in message, copy, snooze and a local label. Snoozing hides a message from Inbox for 24 hours. Trash is restorable. Permanent removal requires confirmation and only affects the local copy.
 
 ## Read and reply
 
 Inspect the full address. Display names, dates, links and attachment labels come from the sender and can be deceptive. A pin, avatar or familiar name does not verify identity. The reader prefers plain text, or shows text extracted from HTML. It never follows a link or displays an attachment. Use **Copy message** to copy the text of a long letter when the on-screen preview is shortened. Treat pasted content with care.
 
-**Compose** reopens the current draft. Enter bare email addresses separated by commas. Use **Cc / Bcc** for additional recipients. Select a connected sender. **Edit signature** changes your saved text, and **Signature** inserts it. Review recipients and choose **Send now** to submit. SMTP acceptance cannot guarantee delivery. Check the provider before retrying an ambiguous timeout. Reply and forward quote short messages as text. Check the recipient and quotation carefully. Long originals may be omitted. This preview does not upload attachments, generate formatted email or support server drafts.
+**Compose** reopens the current draft. Enter bare email addresses separated by commas. Use **Cc / Bcc** for additional recipients. Select a connected sender. **Edit signature** changes your saved text, and **Signature** inserts it. Review recipients and choose **Send now** to submit. SMTP acceptance cannot guarantee delivery. Check the provider before retrying an ambiguous timeout. Reply and forward quote short messages as text. MailWiz omits originals longer than 48,000 bytes or 500 lines. Check the recipient and quotation carefully. Long originals may be omitted. This preview does not upload attachments, generate formatted email or support server drafts.
 
 ### If sending stops
 
@@ -46,7 +50,7 @@ The marker survives restarts on Windows. Session-only platforms lose it on close
 
 ## Plan your day
 
-Choose **Calendar**, then **New event**, or open an ICS file. For a received invitation, choose **Add invitation to calendar**. Imported events stay local. No RSVP, alarm or external request is sent. **Export .ics** writes a new, unencrypted calendar file. Choose a private folder and a new filename. Read [calendar support](calendar.md) before importing recurring meetings or cancellation notices.
+Choose **Calendar**, then **New event**, or open an ICS file. For a received invitation, choose **Review invitation**. Check the proposed times, places and event titles before confirming. Opening an ICS file uses the same review. Cancel or leave Calendar to discard the proposal. Imported events stay local. No RSVP, alarm or external request is sent. **Export .ics** writes a new, unencrypted calendar file. Choose a private folder and a new filename. Read [calendar support](calendar.md) before importing recurring meetings or cancellation notices.
 
 ## Appearance and shortcuts
 

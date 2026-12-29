@@ -4,6 +4,14 @@ Open **Calendar** and select a day. Dots mark days with saved events. Use the mo
 
 Choose **New event**, enter a title, optional location and either **All day** or a start and end on the same day. Use a 24-hour time such as `09:30`. **Save** records the event locally. To delete it, select its day and choose the trash icon, then confirm **Remove**. The language follows MailWiz’s English or Swedish preference. On macOS and Linux, export your events before closing the session. On Windows, the app protects its saved calendar inside the user profile. The demo keeps sample changes in memory on every platform.
 
+## Review an import
+
+Select **Review invitation** on a message or **Import .ics** in Calendar. MailWiz opens a review with the number of new events, each title, location when present, and the dates and times on this device. Dates include the year. For multi-day all-day events, the review shows the first and last days you will see on the calendar. Duplicate events are left out of the preview and counted separately.
+
+Check the sender and every proposed event. Titles and locations come from the sender and can contain misleading claims. Treat links or instructions in these fields as plain text. Choose **Add 1 event** or **Add … events** to save the listed events locally. **Cancel** or leave Calendar to discard the entire review. Reviewing leaves the saved profile and calendar exports untouched. Finish or cancel the review before choosing a second file. Your unfinished local event keeps its date and draft fields.
+
+In Swedish, choose **Granska inbjudan** or **Importera .ics**. Check **Granska kalenderimport** and confirm with **Lägg till 1 händelse** or **Lägg till … händelser**. **Avbryt** discards every proposed addition.
+
 ## Open an invitation
 
 Add a calendar file explicitly. Review each invitation’s source before adding it. MailWiz copies event dates, start and end times, titles, locations and identifiers into the local calendar. Opening a message does not send an RSVP. Imported alarms, organizer and attendee addresses, URLs, attachments, alternate HTML and custom actions are discarded. Text fields display as plain labels. Nothing in an event triggers a network request or opens a file.
@@ -20,7 +28,7 @@ An import selects the first new event unless you have an event draft open. Your 
 
 ## Try a sample event
 
-Save this text as `studio.ics` with UTF-8 encoding and import it in a demo session. Check 12 and 13 June 2030. Both days should show **Studio visit**. The 14th should be empty. Import the file again and check that there is still a single event. To keep it, export to a new filename.
+Save this text as `studio.ics` with UTF-8 encoding. Choose **Import .ics** in a demo session, check the dates and location, then select **Cancel**. Check the calendar is unchanged. Import the file again, check the details and choose **Add 1 event**. Check 12 and 13 June 2030. Both days should show **Studio visit**. The 14th should be empty. Import the file again and check that there is still a single event. To keep it, export to a new filename.
 
 ```text
 BEGIN:VCALENDAR

@@ -1,5 +1,5 @@
 use super::{Agenda, Event, When, lang};
-use chrono::{Datelike, Days, Local, Months, NaiveDate};
+use chrono::{Datelike, Days, Local, Months, NaiveDate, Timelike};
 use egui::{
     Align, Align2, Key, Layout, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, vec2,
 };
@@ -318,9 +318,109 @@ fn time_label(event: &Event, sv: bool) -> String {
     time
 }
 
+/// Always include the year and both local dates when a timed event crosses midnight.
+fn review_time(event: &Event, sv: bool) -> String {
+    let date = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
+    let first = event.first_day();
+    if matches!(event.start, When::Date(_)) {
+        let last = event.last_day();
+        let dates = if first == last {
+            date(first)
+        } else {
+            format!("{} – {}", date(first), date(last))
+        };
+        return format!("{dates} · {}", lang(sv, "All day", "Hela dagen"));
+    }
+    let clock = |when: When| {
+        let time = when.local();
+        let pattern = if time.second() == 0 {
+            "%H:%M"
+        } else {
+            "%H:%M:%S"
+        };
+        time.format(pattern).to_string()
+    };
+    let start = format!("{} {}", date(first), clock(event.start));
+    match event.end {
+        Some(end) if end.local().date() == first => format!("{start} – {}", clock(end)),
+        Some(end) => format!("{start} – {} {}", date(end.local().date()), clock(end)),
+        None => start,
+    }
+}
+
 impl Agenda {
+    fn show_review(&mut self, ui: &mut Ui, sv: bool) {
+        let Some(review) = &self.pending else { return };
+        let colors = palette(ui.ctx());
+        let count = review.events.len();
+        let add_label = match (sv, count) {
+            (false, 1) => "Add 1 event".to_owned(),
+            (true, 1) => "Lägg till 1 händelse".to_owned(),
+            (false, n) => format!("Add {n} events"),
+            (true, n) => format!("Lägg till {n} händelser"),
+        };
+        let mut accept = false;
+        let mut cancel = false;
+        let title = lang(sv, "Review calendar import", "Granska kalenderimport");
+        let safety = lang(
+            sv,
+            "Check the sender and details before saving. Times are local. Adding events sends no reply.",
+            "Kontrollera avsändaren och uppgifterna innan du sparar. Tider visas lokalt. Inget svar skickas.",
+        );
+        ScrollArea::vertical()
+            .id_salt(("mailwiz.calendar.review", &review.events[0].uid))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(8.);
+                ui.set_max_width(740.);
+                ui.label(fonts::heading(ui.ctx(), title).size(20.));
+                ui.label(safety);
+                if review.duplicates > 0 {
+                    let skipped = lang(sv, "Duplicates skipped", "Överhoppade dubbletter");
+                    let text = format!("{skipped}: {}", review.duplicates);
+                    ui.label(RichText::new(text).color(colors.muted));
+                }
+                ui.add_space(4.);
+                ui.horizontal_wrapped(|ui| {
+                    let close = Button::secondary(Icon::Close, lang(sv, "Cancel", "Avbryt"));
+                    cancel = ui.add(close).clicked();
+                    accept = ui.add(Button::primary(Icon::Check, &add_label)).clicked();
+                });
+                ui.add_space(8.);
+                for (i, event) in review.events.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(6.);
+                    }
+                    wiz_ui::card(ui, None, |ui| {
+                        let time = fonts::weight(ui.ctx(), review_time(event, sv), 600.);
+                        ui.add(egui::Label::new(time.color(colors.accent)).wrap());
+                        let title = if event.title.is_empty() {
+                            lang(sv, "Untitled event", "Namnlös händelse")
+                        } else {
+                            &event.title
+                        };
+                        let name = fonts::heading(ui.ctx(), title).size(16.);
+                        ui.add(egui::Label::new(name).wrap());
+                        if !event.place.is_empty() {
+                            let place = RichText::new(&event.place).color(colors.muted);
+                            ui.add(egui::Label::new(place).wrap());
+                        }
+                    });
+                }
+            });
+        if cancel {
+            self.cancel_review();
+        } else if accept {
+            self.confirm_review();
+        }
+    }
+
     /// Draw a month and the selected day's events within the remaining panel.
     pub fn show(&mut self, ui: &mut Ui, sv: bool) {
+        if self.reviewing() {
+            self.show_review(ui, sv);
+            return;
+        }
         let today = Local::now().date_naive();
         ScrollArea::vertical()
             .id_salt("mailwiz.month")
@@ -544,5 +644,28 @@ mod tests {
             agenda.events[1].first_day(),
             NaiveDate::from_ymd_opt(2028, 6, 15).unwrap()
         );
+    }
+
+    #[test]
+    fn both_review_actions_leave_an_open_draft_on_its_day() {
+        let mut agenda = Agenda::default();
+        let original = NaiveDate::from_ymd_opt(2028, 6, 15).unwrap();
+        agenda.state.day = original;
+        agenda.state.editing = true;
+        agenda.state.draft.title = "Local draft".into();
+        agenda.state.draft.place = "Room 9".into();
+        let source = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20280301\nEND:VEVENT\nEND:VCALENDAR";
+        agenda.review(source, false).unwrap();
+        agenda.cancel_review();
+        assert_eq!(agenda.state.day, original);
+        assert!(agenda.state.editing);
+        agenda.review(source, true).unwrap();
+        agenda.confirm_review();
+        assert!(agenda.state.editing);
+        assert_eq!(agenda.state.day, original);
+        assert_eq!(agenda.state.draft.place, "Room 9");
+        agenda.create(false).unwrap();
+        assert_eq!(agenda.events[1].title, "Local draft");
+        assert_eq!(agenda.events[1].first_day(), original);
     }
 }

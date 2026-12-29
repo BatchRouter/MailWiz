@@ -241,3 +241,152 @@ fn utc_conversion_and_fixed_width_dates_must_round_trip() {
     assert_eq!(agenda.import(&source).unwrap(), 1);
     assert!(agenda.export().contains("DTSTART:99991231T230000Z"));
 }
+
+#[test]
+fn review_requires_explicit_confirmation_and_stays_out_of_storage() {
+    let source = calendar(
+        "UID:offline\nDTSTART:20291231T230000\nDTEND:20300101T010000\nSUMMARY:Night shift\nLOCATION:Room 7",
+    );
+    let mut agenda = Agenda::default();
+    let before = serde_json::to_string(&agenda).unwrap();
+    assert_eq!(agenda.review(&source, false), Ok(1));
+    assert!(agenda.reviewing());
+    assert!(agenda.is_empty());
+    assert!(!agenda.export().contains("Night shift"));
+    assert_eq!(serde_json::to_string(&agenda).unwrap(), before);
+    let restored: Agenda = serde_json::from_str(&before).unwrap();
+    assert!(!restored.reviewing());
+
+    let other = calendar("DTSTART:20290505\nSUMMARY:Replacement");
+    assert!(agenda.review(&other, true).unwrap_err().contains("avbryt"));
+    assert!(agenda.import(&other).is_err());
+    agenda.confirm_review();
+    agenda.confirm_review();
+    assert_eq!(agenda.len(), 1);
+    assert!(!agenda.reviewing());
+    assert_eq!(agenda.events[0].title, "Night shift");
+    assert_eq!(agenda.events[0].place, "Room 7");
+    assert_eq!(agenda.state.day, day("2029-12-31"));
+    assert_eq!(agenda.review(&source, true), Ok(0));
+    assert!(!agenda.reviewing());
+}
+
+#[test]
+fn cancelling_a_batch_preserves_events_and_the_selected_day() {
+    let mut agenda = Agenda::default();
+    let source = calendar("UID:original\nDTSTART:20280901\nSUMMARY:Workshop");
+    agenda.import(&source).unwrap();
+    let before = serde_json::to_string(&agenda).unwrap();
+    let one = calendar("UID:second\nDTSTART:20280902\nSUMMARY:Lunch");
+    let two = calendar("UID:third\nDTSTART:20280903\nSUMMARY:Holiday");
+    let batch = source + &one + &two + &one.replace("UID:second", "UID:fourth");
+    assert_eq!(agenda.review(&batch, false), Ok(2));
+    assert_eq!(agenda.pending.as_ref().unwrap().duplicates, 2);
+    assert_eq!(agenda.state.day, day("2028-09-01"));
+    assert_eq!(agenda.len(), 1);
+    agenda.cancel_review();
+    agenda.cancel_review();
+    agenda.confirm_review();
+    assert!(!agenda.reviewing());
+    assert_eq!(serde_json::to_string(&agenda).unwrap(), before);
+    assert_eq!(agenda.state.day, day("2028-09-01"));
+    assert_eq!(agenda.review(&batch, true), Ok(2));
+    agenda.confirm_review();
+    assert_eq!(agenda.len(), 3);
+    assert_eq!(agenda.review(&batch, false), Ok(0));
+}
+
+#[test]
+fn review_validates_entire_batch_against_existing_capacity() {
+    let mut agenda = Agenda::default();
+    for index in 0..MAX_EVENTS - 1 {
+        agenda.events.push(Event {
+            uid: format!("e-{index}"),
+            title: format!("Event {index}"),
+            place: String::new(),
+            start: When::Date(day("2030-01-01")),
+            end: None,
+        });
+    }
+    let one = calendar("DTSTART:20300102\nSUMMARY:One");
+    let two = calendar("DTSTART:20300103\nSUMMARY:Two");
+    let invalid = calendar("DTSTART:20301303\nSUMMARY:Invalid");
+    for batch in [
+        one.clone() + &invalid,
+        one.clone() + &two,
+        "a".repeat(MAX_INPUT + 1),
+    ] {
+        assert!(agenda.review(&batch, false).is_err());
+        assert!(!agenda.reviewing());
+        assert_eq!(agenda.len(), MAX_EVENTS - 1);
+    }
+    assert_eq!(agenda.review(&(one.clone() + &one), false), Ok(1));
+    agenda.confirm_review();
+    assert_eq!(agenda.len(), MAX_EVENTS);
+    assert!(agenda.review(&two, true).is_err());
+    assert!(!agenda.reviewing());
+    assert_eq!(agenda.review(&one, false), Ok(0));
+    assert_eq!(agenda.len(), MAX_EVENTS);
+}
+
+#[test]
+fn review_displays_local_dates_places_and_safe_plain_text() {
+    for (width, sv) in [(280., true), (980., false)] {
+        let local = calendar(
+            "DTSTART:20291231T230000\nDTEND:20300101T010000\nSUMMARY:Night shift\nLOCATION:Room 7",
+        );
+        let all_day = calendar(
+            "DTSTART;VALUE=DATE:20300612\nDTEND;VALUE=DATE:20300614\nSUMMARY:Room booking",
+        );
+        let website = calendar(
+            "DTSTART:20301001T090000\nSUMMARY:https://example.invalid/path\nLOCATION:file:///untrusted/path\nBEGIN:VALARM\nACTION:EMAIL\nEND:VALARM",
+        );
+        let mut agenda = Agenda::default();
+        assert_eq!(
+            agenda.review(&(local + &all_day + &website + &website), sv),
+            Ok(3)
+        );
+        let ctx = egui::Context::default();
+        wiz_ui::configure_product_local(&ctx, wiz_ui::Product::ShellWiz);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 940.),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| agenda.show(ui, sv));
+        let mut rendered = String::new();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                assert!(
+                    t.visual_bounding_rect().right() <= width + 1.,
+                    "clipped {:?}",
+                    t.visual_bounding_rect()
+                );
+                rendered.push_str(t.galley.text());
+            }
+        }
+        for detail in [
+            "Night shift",
+            "Room 7",
+            "2029-12-31 23:00",
+            "2030-01-01 01:00",
+            "2030-06-12",
+            "2030-06-13",
+            lang(sv, "All day", "Hela dagen"),
+            lang(sv, "Cancel", "Avbryt"),
+            lang(sv, "Add 3 events", "Lägg till 3 händelser"),
+            lang(sv, "Duplicates skipped: 1", "Överhoppade dubbletter: 1"),
+        ] {
+            assert!(
+                rendered.contains(detail),
+                "{detail} missing at {width}: {rendered}"
+            );
+        }
+        assert!(!rendered.contains("2030-06-14"));
+        assert!(!rendered.contains("ACTION:EMAIL"));
+        assert!(output.platform_output.commands.is_empty());
+        assert!(agenda.reviewing() && agenda.is_empty());
+    }
+}

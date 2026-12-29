@@ -1,9 +1,10 @@
-//! One explicit refresh, at most one network fetch and one pending batch at a time.
+//! Manual or opt-in timed refresh, at most one network fetch and one pending batch at a time.
 use super::*;
 use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct Refresh {
+    timed: bool,
     queue: VecDeque<String>,
     total: usize,
     new: usize,
@@ -81,7 +82,86 @@ impl Refresh {
     }
 }
 
+// Only active for this run. Never start a new session or make changes to a server.
+#[derive(Default)]
+pub(super) struct Schedule {
+    next: Option<Instant>,
+    minutes: u32,
+}
+
+impl Schedule {
+    fn set(&mut self, minutes: u32, now: Instant) {
+        self.minutes = minutes;
+        self.next = (minutes != 0).then(|| now + Duration::from_secs(u64::from(minutes) * 60));
+    }
+    fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.next.map(|next| next.saturating_duration_since(now))
+    }
+}
+
 impl Desk {
+    pub(super) fn inbox_schedule(&mut self, ui: &mut egui::Ui, sv: bool) {
+        if self.demo || self.sessions.is_empty() {
+            self.schedule = Schedule::default();
+            return;
+        }
+        let title = t(
+            sv,
+            "Check all connected inboxes",
+            "Hämta från alla anslutna inkorgar",
+        );
+        wiz_ui::settings::settings_card(ui, title, None, |ui| {
+            let mut minutes = self.schedule.minutes;
+            ui.horizontal_wrapped(|ui| {
+                for (n, name) in [
+                    (0, t(sv, "Manual", "Manuellt")),
+                    (5, "5 min"),
+                    (15, "15 min"),
+                    (30, "30 min"),
+                ] {
+                    wiz_ui::radio_value(ui, &mut minutes, n, name);
+                }
+            });
+            if minutes != self.schedule.minutes {
+                self.schedule.set(minutes, Instant::now());
+            }
+            ui.small(t(
+                sv,
+                "While viewing mail this session. Stops on a failed check or a new connection.",
+                "När du läser e-post i den här sessionen. Stoppas vid fel eller ny anslutning.",
+            ));
+        });
+    }
+
+    pub(super) fn check_scheduled(&mut self, ctx: &egui::Context) {
+        if self.demo || self.sessions.is_empty() {
+            self.schedule = Schedule::default();
+            return;
+        }
+        if self.view != View::Inbox
+            || self.job.is_some()
+            || self.confirm != Confirm::None
+            || self.save_error
+        {
+            return;
+        }
+        let now = Instant::now();
+        let Some(wait) = self.schedule.remaining(now) else {
+            return;
+        };
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+            return;
+        }
+        let mut plan = Refresh::plan(&self.p.accounts, &self.sessions, None);
+        if plan.total == 0 {
+            self.schedule = Schedule::default();
+            return;
+        }
+        plan.timed = true;
+        self.advance(ctx, plan);
+    }
+
     pub(super) fn sync(&mut self, ctx: &egui::Context) {
         if self.job.is_some() {
             return;
@@ -121,7 +201,25 @@ impl Desk {
             }
             plan.accept(&mut self.p, &mut self.selected, Err("Signed out".into()));
         }
-        self.notice = plan.summary(sv);
+        if plan.failures > 0 && self.schedule.minutes != 0 {
+            self.schedule = Schedule::default();
+            self.notice = format!(
+                "{} · {}",
+                t(
+                    sv,
+                    "Automatic checks stopped",
+                    "Automatisk hämtning avbröts"
+                ),
+                plan.summary(sv)
+            );
+        } else {
+            if plan.timed || self.account.is_none() {
+                self.schedule.set(self.schedule.minutes, Instant::now());
+            }
+            if !plan.timed || plan.new != 0 || plan.skipped != 0 || plan.failures != 0 {
+                self.notice = plan.summary(sv);
+            }
+        }
     }
     pub(super) fn refreshed(
         &mut self,
@@ -139,6 +237,83 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checks_wait_for_opt_in_and_coalesce_missed_intervals() {
+        let start = Instant::now();
+        let mut schedule = Schedule::default();
+        assert_eq!(schedule.remaining(start), None);
+        schedule.set(5, start);
+        assert_eq!(schedule.remaining(start), Some(Duration::from_secs(300)));
+        let later = start + Duration::from_secs(1800);
+        assert_eq!(schedule.remaining(later), Some(Duration::ZERO));
+        schedule.set(schedule.minutes, later);
+        assert_eq!(schedule.remaining(later), Some(Duration::from_secs(300)));
+        schedule.set(0, later);
+        assert_eq!(schedule.remaining(later), None);
+    }
+    #[test]
+    fn a_failed_check_disables_the_timer_without_reconnecting() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        desk.schedule.set(5, Instant::now());
+        let plan = Refresh {
+            failures: 1,
+            timed: true,
+            first_error: Some("Offline".into()),
+            ..Default::default()
+        };
+        desk.advance(&ctx, plan);
+        assert_eq!(desk.schedule.remaining(Instant::now()), None);
+        assert!(desk.job.is_none() && desk.notice.contains("Offline"));
+        desk.schedule.set(5, Instant::now());
+        desk.check_scheduled(&ctx);
+        assert!(desk.schedule.next.is_none() && desk.job.is_none());
+    }
+    #[test]
+    fn timer_waits_for_inbox_and_dispatches_only_one_worker_for_all_sessions() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk::new(&ctx, true, View::Calendar);
+        // Keep the disposable in-memory profile. Empty servers and secrets guarantee
+        // both jobs fail validation locally, before a transport can be opened.
+        desk.demo = false;
+        for email in ["one@example.invalid", "two@example.invalid"] {
+            desk.p.accounts.push(Account {
+                email: email.into(),
+                ..Default::default()
+            });
+            desk.sessions.insert(email.into(), Secret::default());
+        }
+        desk.account = Some("two@example.invalid".into());
+        desk.schedule.set(5, Instant::now());
+        desk.schedule.next = Some(Instant::now());
+        desk.check_scheduled(&ctx);
+        assert!(desk.job.is_none());
+        desk.go(View::Inbox);
+        desk.confirm = Confirm::Send;
+        desk.check_scheduled(&ctx);
+        assert!(desk.job.is_none());
+        desk.confirm = Confirm::None;
+        desk.check_scheduled(&ctx);
+        assert_eq!(desk.refresh.as_ref().unwrap().total, 2);
+        assert!(desk.refresh.as_ref().unwrap().timed);
+        for pending in [2, 1] {
+            desk.check_scheduled(&ctx);
+            assert_eq!(desk.refresh.as_ref().unwrap().queue.len(), pending);
+            let result = desk
+                .job
+                .take()
+                .unwrap()
+                .rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            assert!(result.is_err());
+            let plan = desk.refresh.take().unwrap();
+            desk.refreshed(&ctx, plan, result);
+        }
+        assert!(desk.job.is_none() && desk.refresh.is_none());
+        assert_eq!(desk.schedule.minutes, 0);
+        assert_eq!(desk.account.as_deref(), Some("two@example.invalid"));
+    }
     #[test]
     fn unified_refresh_uses_only_connected_mailboxes_and_preserves_selection_after_partial_failure()
     {
