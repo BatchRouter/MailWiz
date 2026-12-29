@@ -47,6 +47,11 @@ impl Job {
 }
 fn file(path: &Path) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
+    // Check before opening as opening a named pipe can block indefinitely.
+    // Recheck the opened handle below before reading.
+    if !path.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("Choose a regular file".into());
+    }
     let f = std::fs::File::open(path).map_err(|_| "Could not open the selected file")?;
     if !f.metadata().is_ok_and(|m| m.is_file()) {
         return Err("Choose a regular file".into());
@@ -89,16 +94,18 @@ fn fetch(a: &Account, s: &str) -> Result<(Vec<Item>, usize), String> {
     let batch = mailwiz_delivery::fetch_with_stats(a, s)?;
     skipped += batch.skipped;
     let mut budget = 32 * 1024 * 1024usize;
+    let mut storage_budget = 56 * 1024 * 1024usize;
     for b in batch.messages {
         match sandbox::parse(&b) {
             Ok(mut d) if d.len() == 1 => {
                 let item = Item::new(d.remove(0), &a.email);
                 let size = item.index.len() + item.data.calendar.len();
-                if size > budget {
+                if size > budget || item.storage_cost() > storage_budget {
                     skipped += 1;
-                    break;
+                    continue;
                 }
                 budget -= size;
+                storage_budget -= item.storage_cost();
                 msgs.push(item);
             }
             _ => skipped += 1,
@@ -131,6 +138,19 @@ pub fn calendar_export(path: &Path, data: String) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directories_and_oversized_imports_are_rejected() {
+        let dir = std::env::temp_dir();
+        assert!(file(&dir).is_err());
+        let target = dir.join(format!("mailwiz-{}-oversized.eml", std::process::id()));
+        std::fs::File::create_new(&target)
+            .unwrap()
+            .set_len(sandbox::INPUT as u64 + 1)
+            .unwrap();
+        let err = file(&target).unwrap_err();
+        std::fs::remove_file(target).unwrap();
+        assert!(err.contains("4 MiB"));
+    }
     #[test]
     fn no_overwrite() {
         let dir = std::env::temp_dir();

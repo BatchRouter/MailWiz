@@ -2,7 +2,7 @@
 
 Open Settings with the gear or press Ctrl+, (Command+, on Mac). Changes take effect as you edit. Appearance preferences belong to MailWiz. Other Wiz apps keep their own settings.
 
-For a quieter inbox, open **Inbox**, turn off **Sender initials** and **Message previews**, then use **Compact rows**. Return to regular rows to see initials and previews again. The folder sidebar and reading pane appear when the window has room. The list width setting takes effect when the reader sits beside the list.
+**Compact rows** hides initials and previews in the list. Return to regular rows to use the **Sender initials** and **Message previews** options again. The folder sidebar and reading pane appear when the window has room. The list width setting takes effect when the reader sits beside the list.
 
 ## Everyday choices
 
@@ -14,6 +14,16 @@ For a quieter inbox, open **Inbox**, turn off **Sender initials** and **Message 
 
 In wider windows, press Ctrl+F (Command+F on Mac) and search for a page or option. For example, type `spacing` to open Reading. A narrow window puts page choices across the top. Use Tab to move through controls, Space to toggle options and the arrow keys to adjust focused sliders. Select the number next to a slider to enter a precise value.
 
+## Finding and reading mail in the preview
+
+Use **Folders** when the sidebar is hidden. **All accounts** returns from an individual account or **On this device** to the combined inbox. The Open button in the header is available in both compact and wide windows.
+
+The filter icon next to **Check inbox** opens **Unread only**, **With attachments** and **Oldest first**. Type a search or apply a filter to see the match count. **Clear filters** clears the search and attachment filter, turns off the saved unread preference and restores newest first. The current folder and account stay selected. Opening an unread message marks it read and keeps it available in the reader while the unread list updates. Use Back in a narrow window to return to the list.
+
+Choose **More** and **Find in message** to focus the search field. The count covers the displayed text. For long messages, the reader displays up to 128,000 UTF-8 bytes and 2,048 paragraphs. **Copy message** copies the entire text.
+
+If MailWiz cannot open the profile, the status bar warns that changes disappear on close. Current operations and results appear below that warning.
+
 ## Defaults and ranges
 
 MailWiz uses logical points so that text scales with the display.
@@ -23,9 +33,9 @@ MailWiz uses logical points so that text scales with the display.
 | Message list width | 310 | 230–510 |
 | Message text size | 16 | 12–30 |
 | Maximum text width | 700 | 320–1100 |
-| Extra line spacing | 6 | 0–24 |
+| Extra line spacing | 10 | 0–24 |
 
-The default inbox shows all messages, previews and initials at regular density. English is the initial language. English and Swedish labels are available for the display controls. The shared Wiz settings search has English placeholder and empty-result text.
+The 0.1.1 default adds more space between paragraphs. Existing profiles keep their saved spacing. The default inbox shows all messages, previews and initials at regular density. English is the initial language. English and Swedish labels are available for the display controls. The shared Wiz settings search has English placeholder and empty-result text.
 
 ## Development checks
 

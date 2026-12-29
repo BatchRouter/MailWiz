@@ -175,6 +175,10 @@ fn read(parser: &MessageParser, raw: &[u8]) -> Result<Letter> {
                 Some(text) => text.into_owned(),
                 None => String::from_utf8_lossy(&part.decoded()).into_owned(),
             };
+            // Charset conversion and lossy UTF-8 replacement can expand the part.
+            if raw.len() > MAX_CALENDAR {
+                return Err("Calendar data exceeds 256 KiB.");
+            }
             if raw
                 .trim_start_matches(['\u{feff}', ' ', '\r', '\n', '\t'])
                 .get(..15)

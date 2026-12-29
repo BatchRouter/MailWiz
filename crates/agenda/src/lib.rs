@@ -130,8 +130,7 @@ impl Agenda {
             return Err(ics::Failure::Limit.message(sv).into());
         }
         if count > 0 {
-            self.state.day = added[0].first_day();
-            self.state.clear_confirmation();
+            self.state.after_import(added[0].first_day());
             self.events.extend(added.into_iter().cloned());
             self.sort();
         }

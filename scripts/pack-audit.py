@@ -5,6 +5,7 @@ import pack
 
 sys.path.insert(0, os.environ["BUILDWIZ"])
 import app
+os.environ.update(app.environment(app.settings(), app.version()))
 import notices
 
 if __name__ == "__main__":

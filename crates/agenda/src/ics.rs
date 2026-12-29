@@ -98,7 +98,14 @@ fn date(params: &[&str], value: &str) -> Result<When, Failure> {
             return Err(Failure::Invalid);
         }
     }
-    if !value.starts_with(|c: char| c.is_ascii_digit()) {
+    let bare = value.strip_suffix('Z').unwrap_or(value);
+    if !bare.bytes().enumerate().all(|(i, b)| {
+        if i == 8 {
+            b == b'T'
+        } else {
+            b.is_ascii_digit()
+        }
+    }) {
         return Err(Failure::Invalid);
     }
     let is_day = value.len() == 8;
@@ -113,8 +120,7 @@ fn date(params: &[&str], value: &str) -> Result<When, Failure> {
             .then_some(When::Date(day))
             .ok_or(Failure::Invalid);
     }
-    let bare = value.strip_suffix('Z').unwrap_or(value);
-    if bare.len() != 15 || !bare.is_ascii() {
+    if bare.len() != 15 {
         return Err(Failure::Invalid);
     }
     let time =
@@ -127,7 +133,9 @@ fn date(params: &[&str], value: &str) -> Result<When, Failure> {
         (Some(zone), false) => zone
             .from_local_datetime(&time)
             .single()
-            .map(|t| When::Instant(t.to_utc()))
+            .map(|t| t.to_utc())
+            .filter(|t| (1..=9999).contains(&t.year()))
+            .map(When::Instant)
             .ok_or(Failure::Time),
         (None, true) => Ok(When::Instant(time.and_utc())),
         (None, false) => Ok(When::Floating(time)),

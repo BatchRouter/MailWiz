@@ -80,7 +80,7 @@ impl Default for Appearance {
             list_width: 310.,
             body_size: 16.,
             body_width: 700.,
-            line_spacing: 6.,
+            line_spacing: 10.,
             theme: Theme::Wiz,
             accent: Accent::Wiz,
             borders: true,
