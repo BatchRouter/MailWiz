@@ -5,7 +5,7 @@
 mod callback;
 mod desktop;
 mod session;
-pub use desktop::read_google_desktop;
+pub use desktop::{read_google_desktop, read_microsoft_desktop};
 pub use session::Session;
 
 use oauth2::{
@@ -46,6 +46,16 @@ pub fn configured(microsoft: bool) -> bool {
     valid_id(microsoft, bundled_id(microsoft))
 }
 
+/// Only offer a direct Google reconnect for a complete bundled registration.
+/// Desktop client values can be extracted from a build and never authenticate a user.
+pub fn google_secret_configured() -> bool {
+    let secret = GOOGLE_SECRET.trim();
+    configured(false)
+        && !secret.is_empty()
+        && secret.len() <= 512
+        && secret.bytes().all(|c| c.is_ascii_graphic())
+}
+
 fn bundled_id(microsoft: bool) -> &'static str {
     if microsoft { MICROSOFT_ID } else { GOOGLE_ID }
 }
@@ -55,6 +65,7 @@ fn bundled_id(microsoft: bool) -> &'static str {
 pub fn valid_id(microsoft: bool, id: &str) -> bool {
     if microsoft {
         return id.len() == 36
+            && id != "00000000-0000-0000-0000-000000000000"
             && id.bytes().enumerate().all(|(index, ch)| {
                 if matches!(index, 8 | 13 | 18 | 23) {
                     ch == b'-'

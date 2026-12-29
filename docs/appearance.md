@@ -4,6 +4,21 @@ Open Settings with the gear or press Ctrl+, (Command+, on Mac). Changes take eff
 
 **Compact rows** hides initials and previews in the list. Return to regular rows to use the **Sender initials** and **Message previews** options again. The folder sidebar and reading pane appear when the window has room. The list width setting takes effect when the reader sits beside the list.
 
+## Pick a layout
+
+In this preview, open **Appearance** and choose a **Layout preset**. The layout changes immediately. You can try another preset at any time.
+
+| Preset | What you see |
+| --- | --- |
+| **Standard** | Regular rows with initials and previews, a folder sidebar and a reading pane when space permits. Messages use 16 pt text. |
+| **Focus** | A full-width inbox. Open a message to read it on its own, use **Back** to return and **Folders** to switch folders. |
+| **Compact** | Short rows with sender and subject. Initials and previews are hidden. |
+| **Large text** | Standard inbox with 22 pt message text and 14 pt paragraph spacing. |
+
+Each choice starts from the standard inbox and reading dimensions. Your language, colours, borders and unread filter stay as you set them. Select **Standard** to restore the starting layout and keep those preferences.
+
+Fine-tune a preset using **Inbox**, **Reading** and **Advanced**. **Custom layout** appears when the controls differ from all four presets. Existing profiles keep their current values when you upgrade.
+
 ## Everyday choices
 
 - **Appearance** starts with **Follow Wiz**. It follows ShellWiz colours as they change. Choose Light or Dark for a separate MailWiz look. Light contrast and Dark contrast increase the contrast of labels and controls. Each local theme has a choice of Sky, Mint, Iris, Apricot or Gold accents, plus the default product colour.
@@ -47,4 +62,4 @@ The 0.1.1 default adds more space between paragraphs. Existing profiles keep the
 
 Call `Appearance::normalize` after loading preferences. Values outside the supported ranges are clamped, and non-finite numbers fall back to their defaults. Call `Appearance::apply` at startup and before painting the app. It updates the local context only when the chosen style changes. Pass a bounded area to `Appearance::show` so its pages can scroll independently.
 
-Run `cargo test --locked appearance::tests` to check partial preference files, round trips, layout bounds, keyboard and pointer input, search and isolation between contexts. Open a temporary sample with `cargo run --locked -- --demo --settings`. For a persistence check, change the text size and contrast theme in a disposable profile, then reopen that profile. Check the original preferences in a second profile, then reset the first one.
+Run `cargo test --locked appearance::tests` to check partial preference files, preset changes and round trips, layout bounds, keyboard and pointer input, search and isolation between contexts. Open a temporary sample with `cargo run --locked -- --demo --settings`. For a persistence check, change the text size and contrast theme in a disposable profile, then reopen that profile. Check the original preferences in a second profile, then reset the first one.
