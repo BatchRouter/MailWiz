@@ -6,7 +6,7 @@ Open MailWiz normally to use your own mail. Run `mailwiz --demo` for eight inven
 
 Use **Open** or Ctrl+O and choose an EML, Apple EMLX, mbox or ICS file. You can also drop one file on the window or pass its path as the first argument. Try a copy first. A mailbox must fit in 4 MiB and contain no more than 256 messages. Export Outlook MSG or PST items to EML before opening them. See [message formats and limits](reader.md).
 
-MailWiz keeps a readable local representation. It discards the original MIME bytes, attachment data and remote images. Keep your original emails. A local copy cannot restore them.
+MailWiz keeps a readable local representation. It discards the original MIME bytes, incoming attachment data and remote images. Keep your original emails. A local copy cannot restore them.
 
 ## Connect an account
 
@@ -16,7 +16,7 @@ A successful sign-in reads up to 25 recent messages from INBOX. Select an accoun
 
 Checks are manual by default. Once connected, open **Accounts** and choose **5 min**, **15 min** or **30 min** under **Check all connected inboxes**. MailWiz starts a timed check only while you are viewing mail. The check covers all signed-in accounts even when you are looking at just one. Missed intervals coalesce into one check. Select **Manual** to stop. A failed check, a new connection, signing out of every account or closing MailWiz resets this preference.
 
-The [network adapter](delivery.md) uses IMAP over TLS and sends plain text through TLS-protected SMTP. Local read, snooze, archive, tag and trash actions do not change the provider's mailbox. This preview has no background server sync, push, server-side deletion or Sent-folder upload. A removed local message can return on the next refresh.
+The [network adapter](delivery.md) uses IMAP over TLS and sends plain-text messages with optional files through TLS-protected SMTP. Local read, snooze, archive, tag and trash actions do not change the provider's mailbox. This preview has no background server sync, push, server-side deletion or Sent-folder upload. A removed local message can return on the next refresh.
 
 ## Find and organize
 
@@ -38,11 +38,29 @@ Choose the filter icon next to **Check inbox** to save a search, show unread mes
 
 Inspect the full address. Display names, dates, links and attachment labels come from the sender and can be deceptive. A pin, avatar or familiar name does not verify identity. The reader prefers plain text, or shows text extracted from HTML. It never follows a link or displays an attachment. Use **Copy message** to copy the text of a long letter when the on-screen preview is shortened. Treat pasted content with care.
 
-**Compose** reopens the current draft. Enter bare email addresses separated by commas. Use **Cc / Bcc** for additional recipients. Select a connected sender. **Edit signature** changes your saved text, and **Signature** inserts it. Review recipients and choose **Send now** to submit. SMTP acceptance cannot guarantee delivery. Check the provider before retrying an ambiguous timeout. Reply and forward quote short messages as text. MailWiz omits originals longer than 48,000 bytes or 500 lines. Check the recipient and quotation carefully. Long originals may be omitted. This preview does not upload attachments, generate formatted email or support server drafts.
+**Reply** uses a single checked Reply-To address when present. Otherwise it uses the parsed sender address. Check the recipient, particularly when Reply-To differs from the sender. Enter an address yourself for ambiguous recipients or previously imported mail without parsed address information. Received Cc addresses appear in the reader and stay out of the reply. A reply to a local Sent copy goes to a single To address. Replies and forwards quote short originals as text and omit originals over 48,000 bytes or 500 lines. Files from the original are always omitted.
+
+## Write and send
+
+**Compose** reopens the current draft. Select a connected sender. Enter email addresses separated by commas, without display names. Use **Cc / Bcc** for additional recipients. Under **Sending options**, **Edit signature** changes your saved text. Choose **Signature** to insert it. Drafts are local and the message body is plain text.
+
+### Attach a file
+
+Choose **Attach file** and pick one regular file on your computer. Repeat for up to eight files totaling 8 MiB. Choose a simple filename of up to 255 UTF-8 bytes. Shortcuts, symbolic links and special files can fail the file checks. The demo disables the picker. Use **Remove** to detach a file. The original stays on disk.
+
+MailWiz copies the contents into the draft when you attach a file. If you edit the original, remove the old copy and attach it again. Choose **Review & send** to check the recipients, filenames and sizes. Cancel to change the attachment list. Editing the message or its sending options clears the review.
+
+Windows saves copies with the draft in the protected user profile. The local Sent folder keeps file names and sizes only. Keep the originals. Drafts and attached copies on macOS and Linux last for the current session. Your mail service may impose its own size limit after encoding.
+
+### Undo send
+
+Open **Sending options** and set **Undo send** to 5, 10, 20 or 30 seconds. The default is 10 seconds. Choose **Review & send** and check the message, then **Send in 10 s** or the interval you selected. During the countdown, choose **Undo send**, press Escape or close MailWiz to cancel. No SMTP request starts until the countdown ends. Closing the app discards session-only drafts. The timer never resumes when you reopen MailWiz.
+
+Choose **Off** to use **Send now** after review. Once submission starts, MailWiz cannot recall the message.
 
 ### If sending stops
 
-Choose **Review & send** to check the address list locally, then **Send now** to contact the server. On Windows the app must be able to save the profile before starting the submission. A locked, damaged or unwritable profile prevents sending. Do not remove the lock or the profile file.
+On Windows the app must be able to save the profile before starting the submission. A locked, damaged or unwritable profile prevents sending. Do not remove the lock or the profile file. SMTP acceptance cannot guarantee delivery.
 
 If the connection drops or the application closes during submission, confirm the outcome with your provider. The absence of a local Sent copy does not establish that the message failed. **I checked · return to draft** allows editing and a new send review. If the server accepted the message but the mailbox has no room, clear space and choose **Save to Sent**. That button only stores a local copy. You may instead discard the retained draft after checking the outcome.
 

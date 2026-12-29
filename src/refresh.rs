@@ -16,7 +16,7 @@ pub(super) struct Refresh {
 impl Refresh {
     fn plan(
         accounts: &[Account],
-        sessions: &HashMap<String, Secret>,
+        sessions: &HashMap<String, Session>,
         selected: Option<&str>,
     ) -> Self {
         let queue: VecDeque<_> = accounts
@@ -41,20 +41,20 @@ impl Refresh {
         let outcome = match result {
             Ok(Change::Mail(batch, skipped)) => {
                 self.skipped += skipped;
-                p.insert(batch).map_err(|e| e.to_string())
+                p.insert_with_updates(batch).map_err(|e| e.to_string())
             }
             Err(e) => Err(e),
             _ => Err("Invalid mailbox response".into()),
         };
         match outcome {
-            Ok(n) => {
+            Ok((n, upgraded)) => {
                 self.new += n;
                 // insert prepends new items. Retain the reader, even if a different
                 // message was selected while the network request was running.
                 if let Some(i) = selected {
                     *i += n;
                 }
-                n > 0
+                n > 0 || upgraded
             }
             Err(e) => {
                 self.failures += 1;
@@ -281,7 +281,8 @@ mod tests {
                 email: email.into(),
                 ..Default::default()
             });
-            desk.sessions.insert(email.into(), Secret::default());
+            desk.sessions
+                .insert(email.into(), Session::password(Secret::default()));
         }
         desk.account = Some("two@example.invalid".into());
         desk.schedule.set(5, Instant::now());
@@ -324,8 +325,8 @@ mod tests {
             })
             .into();
         let sessions = HashMap::from([
-            ("one".into(), Secret::default()),
-            ("two".into(), Secret::default()),
+            ("one".into(), Session::password(Secret::default())),
+            ("two".into(), Session::password(Secret::default())),
         ]);
         assert_eq!(
             Refresh::plan(&accounts, &sessions, Some("two")).queue,

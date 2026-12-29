@@ -12,6 +12,82 @@ fn text(ui: &mut Ui, epoch: u64, key: &str, value: &mut String) -> bool {
     .labelled_by(label.id)
     .changed()
 }
+
+fn send_label(sv: bool, delay: u8) -> String {
+    if delay == 0 {
+        t(sv, "Send now", "Skicka nu").to_owned()
+    } else {
+        format!("{} {delay} s", t(sv, "Send in", "Skicka om"))
+    }
+}
+
+fn sending_options(ui: &mut Ui, sv: bool, seconds: &mut u8, signature: &mut String) -> bool {
+    let before = *seconds;
+    ui.label(t(sv, "Undo send", "Ångra skickande"));
+    ui.horizontal_wrapped(|ui| {
+        for (n, label) in [
+            (0, t(sv, "Off", "Av")),
+            (5, "5 s"),
+            (10, "10 s"),
+            (20, "20 s"),
+            (30, "30 s"),
+        ] {
+            wiz_ui::radio_value(ui, seconds, n, label);
+        }
+    });
+    ui.small(t(
+        sv,
+        "Time to cancel after you confirm. Sending starts when the timer ends.",
+        "Tid att ångra efter bekräftelse. Meddelandet skickas när tiden är ute.",
+    ));
+    ui.add_space(6.);
+    let label = ui.label(t(sv, "Edit signature", "Redigera signatur"));
+    let changed = ui
+        .add(
+            TextEdit::multiline(signature)
+                .margin(Margin::same(10))
+                .id_salt("compose-signature")
+                .char_limit(3000)
+                .desired_rows(3)
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(label.id)
+        .changed();
+    before != *seconds || changed
+}
+
+fn outgoing_files(ui: &mut Ui, d: &Draft, sv: bool, review: bool) -> Option<usize> {
+    if d.files.is_empty() {
+        return None;
+    }
+    let mut remove = None;
+    let total = d
+        .files
+        .iter()
+        .map(|f| f.size())
+        .sum::<usize>()
+        .div_ceil(1024);
+    let title = t(sv, "Attachments", "Bilagor");
+    ui.label(format!(
+        "{title} · {}/8 · {total} / 8192 KiB",
+        d.files.len()
+    ));
+    for (i, file) in d.files.iter().enumerate() {
+        ui.horizontal(|ui| {
+            if review {
+                wiz_ui::icons::show(ui, Icon::File, 17., palette(ui.ctx()).accent);
+            } else if ui
+                .add(Button::quiet(Icon::Close, t(sv, "Remove", "Ta bort")))
+                .clicked()
+            {
+                remove = Some(i);
+            }
+            ui.add(egui::Label::new(format!("{} · {} B", file.name(), file.size())).wrap());
+        });
+    }
+    remove
+}
+
 impl Desk {
     pub(super) fn calendar(&mut self, root: &mut Ui) {
         let sv = self.p.appearance.sv;
@@ -212,28 +288,31 @@ impl Desk {
         ui.add_space(9.);
         let sender = self.p.accounts.iter().find(|a| a.email == d.from).cloned();
         let auth = self.sessions.get(&d.from);
+        let mut attach = false;
         let mut submit = false;
         let mut discard = false;
         let mut signin = false;
         match self.confirm {
             Confirm::Send => {
-                ui.label(format!("{} → {}", d.from, d.to));
+                ui.label(fonts::weight(
+                    ui.ctx(),
+                    t(sv, "Review message", "Granska meddelandet"),
+                    650.,
+                ));
+                ui.add(egui::Label::new(format!("{} → {}", d.from, d.to)).wrap());
                 for (name, list) in [("Cc", &d.cc), ("Bcc", &d.bcc)] {
                     if !list.is_empty() {
-                        ui.label(format!("{name}: {list}"));
+                        ui.add(egui::Label::new(format!("{name}: {list}")).wrap());
                     }
                 }
-                ui.label(t(
-                    sv,
-                    "Submit this message to the mail server now?",
-                    "Skicka meddelandet nu?",
-                ));
-                ui.horizontal(|ui| {
+                let _ = outgoing_files(ui, d, sv, true);
+                let label = send_label(sv, self.p.undo_seconds);
+                ui.horizontal_wrapped(|ui| {
                     submit = ui
-                        .add(Button::primary(
-                            Icon::Airplane,
-                            t(sv, "Send now", "Skicka nu"),
-                        ))
+                        .add_enabled(
+                            !self.demo && sender.is_some() && auth.is_some(),
+                            Button::primary(Icon::Airplane, &label),
+                        )
                         .clicked();
                     if ui.button(t(sv, "Cancel", "Avbryt")).clicked() {
                         self.confirm = Confirm::None
@@ -250,6 +329,10 @@ impl Desk {
                 });
             }
             _ => {
+                if let Some(i) = outgoing_files(ui, d, sv, false) {
+                    d.files.remove(i);
+                    edit = true;
+                }
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(
@@ -274,6 +357,26 @@ impl Desk {
                             .button(t(sv, "Sign in to send", "Logga in för att skicka"))
                             .clicked();
                     }
+                    attach = ui
+                        .add_enabled(
+                            !self.demo && d.files.len() < 8,
+                            Button::quiet(Icon::File, t(sv, "Attach file", "Bifoga fil")),
+                        )
+                        .on_hover_text(t(
+                            sv,
+                            "Up to 8 files · 8 MiB total",
+                            "Högst 8 filer · 8 MiB totalt",
+                        ))
+                        .on_disabled_hover_text(if self.demo {
+                            t(
+                                sv,
+                                "Open MailWiz outside the demo to attach a file.",
+                                "Starta MailWiz utanför demoläget för att bifoga en fil.",
+                            )
+                        } else {
+                            t(sv, "Remove a file first.", "Ta bort en fil först.")
+                        })
+                        .clicked();
                     if ui
                         .add_enabled(
                             !self.p.signature.is_empty(),
@@ -307,17 +410,21 @@ impl Desk {
             }
         }
         ui.add_space(8.);
-        ui.collapsing(t(sv, "Edit signature", "Redigera signatur"), |ui| {
-            edit |= ui
-                .add(
-                    TextEdit::multiline(&mut self.p.signature)
-                        .margin(Margin::same(10))
-                        .id_salt("compose-signature")
-                        .char_limit(3000)
-                        .desired_width(f32::INFINITY),
-                )
-                .changed();
+        ui.collapsing(t(sv, "Sending options", "Sändningsalternativ"), |ui| {
+            edit |= sending_options(ui, sv, &mut self.p.undo_seconds, &mut self.p.signature);
         });
+        if edit {
+            self.confirm = Confirm::None;
+            self.dirty();
+            return;
+        }
+        if attach && !self.demo && self.job.is_none() {
+            self.confirm = Confirm::None;
+            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                self.attach_file(ui.ctx(), path);
+            }
+            return;
+        }
         if submit
             && !self.demo
             && self.job.is_none()
@@ -331,10 +438,64 @@ impl Desk {
         if discard {
             self.reset_draft();
             self.go(View::Inbox);
-            edit = true;
-        }
-        if edit {
             self.dirty()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mailwiz_delivery::OutgoingFile;
+
+    #[test]
+    fn send_confirmation_names_the_configured_delay_in_both_languages() {
+        assert_eq!(send_label(false, 0), "Send now");
+        assert_eq!(send_label(true, 0), "Skicka nu");
+        for n in [5, 10, 20, 30] {
+            assert_eq!(send_label(false, n), format!("Send in {n} s"));
+            assert_eq!(send_label(true, n), format!("Skicka om {n} s"));
+        }
+    }
+
+    #[test]
+    fn review_keeps_long_file_names_and_sizes_visible_without_remove_actions() {
+        let name = format!("Möte-{}.pdf", "x".repeat(220));
+        let draft = Draft {
+            files: vec![
+                OutgoingFile::from_bytes(&name, vec![0; 3019]).unwrap(),
+                OutgoingFile::from_bytes("agenda.txt", vec![0; 16]).unwrap(),
+            ],
+            ..Default::default()
+        };
+        for (sv, width) in [(true, 340.), (false, 650.)] {
+            let ctx = egui::Context::default();
+            wiz_ui::configure_product_local(&ctx, wiz_ui::Product::ShellWiz);
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 720.),
+                    )),
+                    ..Default::default()
+                },
+                |root| {
+                    egui::CentralPanel::default().show_inside(root, |ui| {
+                        assert!(outgoing_files(ui, &draft, sv, true).is_none());
+                    });
+                },
+            );
+            let mut labels = String::new();
+            for shape in output.shapes {
+                if let egui::Shape::Text(txt) = shape.shape {
+                    assert!(txt.visual_bounding_rect().right() <= width + 1.);
+                    labels.push_str(txt.galley.text());
+                }
+            }
+            assert!(labels.contains(t(sv, "Attachments", "Bilagor")));
+            assert!(labels.contains(&name) && labels.contains("3019 B"));
+            assert!(labels.contains("agenda.txt") && labels.contains("16 B"));
+            assert!(!labels.contains(t(sv, "Remove", "Ta bort")));
         }
     }
 }

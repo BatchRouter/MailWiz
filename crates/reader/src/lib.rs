@@ -4,7 +4,8 @@
 mod html;
 
 use mail_parser::{
-    AddressList, Message, MessageParser, MessagePart, PartFlags, PartKind, mailbox::mbox,
+    Address, AddressList, Header, HeaderName, Message, MessageParser, MessagePart, PartFlags,
+    PartKind, mailbox::mbox,
 };
 use serde::Serialize;
 use std::io::{self, Write};
@@ -20,7 +21,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 struct Letter {
     subject: String,
     from: String,
+    from_addr: Option<String>,
+    reply_to: Option<String>,
     to: String,
+    cc: String,
     date: String,
     body: String,
     html: bool,
@@ -71,6 +75,62 @@ fn addresses(list: Option<AddressList<'_>>) -> String {
         }
     }
     fields.join(", ")
+}
+
+// Distinguish an absent Reply-To (fall back to From) from a header requiring
+// manual entry. A permissive parser may repair or discard damaged input.
+fn recipient(msg: &Message<'_>, name: HeaderName<'_>) -> Option<String> {
+    let mut headers = msg.headers().all(name);
+    let header = headers.next()?;
+    let address = if headers.next().is_none() {
+        single_address(header)
+    } else {
+        None
+    };
+    Some(address.unwrap_or_default().to_owned())
+}
+
+fn single_address(header: Header<'_>) -> Option<&str> {
+    let list = header.value().as_address()?;
+    let mut entries = list.iter();
+    let (Some(Address::Mailbox(mailbox)), None) = (entries.next(), entries.next()) else {
+        return None;
+    };
+    let address = mailbox.address()?;
+    let (local, domain) = address.split_once('@')?;
+    if address.len() > 254
+        || local.len() > 64
+        || local.split('.').any(str::is_empty)
+        || !local.bytes().all(|b| b.is_ascii_graphic())
+        || local.contains([',', ';', '<', '>', '"', '(', ')', '\\', ':', '[', ']'])
+        || domain.split('.').any(|label| {
+            !(1..=63).contains(&label.len())
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return None;
+    }
+
+    // Match the exact mailbox bytes before any display filtering or truncation.
+    // Unusual syntax remains readable and requires explicit recipient selection.
+    let raw = std::str::from_utf8(header.raw_value()).ok()?.trim_ascii();
+    if raw == address {
+        return Some(address);
+    }
+    let (label, enclosed) = raw.strip_suffix('>')?.split_once('<')?;
+    if enclosed != address || label.contains(['>', '@', ';', ':']) {
+        return None;
+    }
+    let label = label.trim_ascii();
+    let quoted = label.starts_with('"') && label.ends_with('"') && label.matches('"').count() == 2;
+    if !quoted && label.contains([',', '"']) {
+        return None;
+    }
+    Some(address)
 }
 
 fn attachment(part: MessagePart<'_>) -> Attachment {
@@ -192,7 +252,10 @@ fn read(parser: &MessageParser, raw: &[u8]) -> Result<Letter> {
     Ok(Letter {
         subject: line(msg.subject().unwrap_or_default(), 1024),
         from: addresses(msg.from()),
+        from_addr: Some(recipient(&msg, HeaderName::From).unwrap_or_default()),
+        reply_to: recipient(&msg, HeaderName::ReplyTo),
         to: addresses(msg.to()),
+        cc: addresses(msg.cc()),
         date: msg
             .date()
             .filter(|date| date.is_valid())

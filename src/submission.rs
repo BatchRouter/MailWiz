@@ -1,7 +1,44 @@
 //! Save a conservative marker *before* SMTP. A crash, rejected request or lost
 //! acknowledgement must never silently turn a submission into a sendable draft.
 use super::*;
+use mailwiz_delivery::OutgoingFile;
 use serde::{Deserialize, Serialize};
+
+// This intent exists only while the user is watching the countdown. A saved
+// profile contains an ordinary editable draft and never a scheduled send.
+pub(super) struct PendingSend {
+    deadline: Instant,
+    sender: Account,
+    draft: Draft,
+}
+
+impl PendingSend {
+    #[cfg(debug_assertions)]
+    pub(super) fn sample(desk: &Desk) -> Self {
+        assert!(desk.demo);
+        Self {
+            sender: Account::default(),
+            draft: desk.p.draft.clone(),
+            deadline: Instant::now() + Duration::from_secs(8),
+        }
+    }
+
+    fn remaining(&self, now: Instant) -> Duration {
+        self.deadline.saturating_duration_since(now)
+    }
+    fn matches(&self, desk: &Desk, now: Instant) -> bool {
+        !desk.demo
+            && desk.view == View::Compose
+            && desk.job.is_none()
+            && !desk.save_error
+            && !desk.original_profile_failed
+            && desk.p.submission == Submission::Editing
+            && desk.p.draft == self.draft
+            && desk.p.accounts.contains(&self.sender)
+            && desk.sessions.contains_key(&self.sender.email)
+            && now.saturating_duration_since(self.deadline) < Duration::from_secs(3)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Submission {
@@ -13,13 +50,14 @@ pub(crate) enum Submission {
 
 impl Draft {
     pub fn validate(&self) -> Result<(), String> {
-        mailwiz_delivery::validate_message(
+        mailwiz_delivery::validate_with_files(
             &self.from,
             &self.to,
             &self.cc,
             &self.bcc,
             &self.subject,
             &self.body,
+            &self.files,
         )
     }
 
@@ -54,6 +92,15 @@ impl Profile {
             subject: d.subject.clone(),
             body: d.body.clone(),
             date: date.clone(),
+            attachments: d
+                .files
+                .iter()
+                .map(|file| sandbox::Attachment {
+                    name: file.name().to_owned(),
+                    mime: "application/octet-stream".to_owned(),
+                    size: file.size() as u64,
+                })
+                .collect(),
             ..Default::default()
         };
         let mut item = Item::new(msg, &d.from);
@@ -69,8 +116,154 @@ impl Profile {
 }
 
 impl Desk {
-    pub(super) fn submit_reviewed(&mut self, ctx: &egui::Context, sender: Account, auth: Secret) {
-        if self.demo || self.job.is_some() || self.confirm != Confirm::Send {
+    pub(super) fn attach_file(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.demo
+            || self.job.is_some()
+            || self.view != View::Compose
+            || self.pending_send.is_some()
+            || self.p.submission != Submission::Editing
+        {
+            return;
+        }
+        self.confirm = Confirm::None;
+        let epoch = self.draft_epoch;
+        let name = t(self.p.appearance.sv, "Reading attachment…", "Läser bilaga…");
+        self.job = Some(Job::start(ctx, name, move || {
+            OutgoingFile::read(&path).map(|file| Change::Attached(epoch, file))
+        }));
+    }
+
+    pub(super) fn accept_file(&mut self, epoch: u64, file: OutgoingFile) {
+        if self.view != View::Compose
+            || self.draft_epoch != epoch
+            || self.pending_send.is_some()
+            || self.p.submission != Submission::Editing
+        {
+            self.notice = t(
+                self.p.appearance.sv,
+                "Draft changed. Choose the file again.",
+                "Utkastet ändrades. Välj filen igen.",
+            )
+            .into();
+            return;
+        }
+        self.confirm = Confirm::None;
+        self.p.draft.files.push(file);
+        if let Err(message) = mailwiz_delivery::validate_files(&self.p.draft.files) {
+            self.p.draft.files.pop();
+            self.notice = message;
+            return;
+        }
+        self.notice.clear();
+        self.dirty();
+    }
+
+    pub(super) fn cancel_send(&mut self) {
+        if self.pending_send.take().is_some() {
+            self.confirm = Confirm::None;
+            self.notice = t(
+                self.p.appearance.sv,
+                "Send cancelled. Draft kept.",
+                "Skickandet avbröts. Utkastet finns kvar.",
+            )
+            .into();
+        }
+    }
+
+    pub(super) fn undo_panel(&mut self, root: &mut egui::Ui) {
+        let now = Instant::now();
+        let Some(pending) = &self.pending_send else {
+            return;
+        };
+        let wait = pending.remaining(now);
+        let seconds = wait.as_secs_f32().ceil() as u32;
+        let sv = self.p.appearance.sv;
+        let mut undo = false;
+        egui::CentralPanel::default().show_inside(root, |ui| {
+            ui.add_space(24.);
+            let width = ui.available_width().min(610.);
+            ui.horizontal(|ui| {
+                ui.add_space(((ui.available_width() - width) / 2.).max(0.));
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    wiz_ui::card(ui, None, |ui| {
+                        let heading = if sv {
+                            format!("Skickas om {seconds} s")
+                        } else {
+                            format!("Sending in {seconds} s")
+                        };
+                        ui.label(wiz_ui::fonts::weight(ui.ctx(), heading, 680.).size(22.));
+                        ui.add_space(8.);
+                        let response = ui.add(Button::primary(
+                            Icon::Back,
+                            t(sv, "Undo send", "Ångra sändning"),
+                        ));
+                        undo = response.clicked() || response.is_pointer_button_down_on();
+                        ui.small(t(
+                            sv,
+                            "Press Esc to keep editing. Nothing has been sent yet.",
+                            "Tryck på Esc för att redigera. Inget har skickats ännu.",
+                        ));
+                        ui.add_space(10.);
+                        ui.add(
+                            egui::ProgressBar::new(
+                                (wait.as_secs_f32() / f32::from(self.p.undo_seconds.max(1)))
+                                    .clamp(0., 1.),
+                            )
+                            .desired_height(5.),
+                        );
+                        ui.add_space(10.);
+                        let d = &pending.draft;
+                        ui.add(egui::Label::new(&d.subject).truncate());
+                        ui.add(egui::Label::new(format!("{} → {}", d.from, d.to)).truncate());
+                        if !d.files.is_empty() {
+                            ui.small(format!(
+                                "{} {}",
+                                d.files.len(),
+                                t(sv, "attached", "bifogade")
+                            ));
+                        }
+                    });
+                });
+            });
+        });
+        if undo || root.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)) {
+            self.cancel_send();
+        } else if wait.is_zero() {
+            self.finish_countdown(root.ctx(), now);
+        } else {
+            root.ctx()
+                .request_repaint_after(wait.min(Duration::from_millis(100)));
+        }
+    }
+
+    fn finish_countdown(&mut self, ctx: &egui::Context, now: Instant) {
+        let Some(pending) = &self.pending_send else {
+            return;
+        };
+        if !pending.matches(self, now) {
+            self.cancel_send();
+            return;
+        }
+        if pending.remaining(now).is_zero() {
+            let pending = self.pending_send.take().unwrap();
+            let auth = self.sessions[&pending.sender.email].clone();
+            self.start_submission(ctx, pending.sender, auth);
+        }
+    }
+
+    pub(super) fn submit_reviewed(&mut self, ctx: &egui::Context, sender: Account, auth: Session) {
+        if self.demo
+            || self.job.is_some()
+            || self.confirm != Confirm::Send
+            || self.pending_send.is_some()
+            || self.view != View::Compose
+            || self.p.submission != Submission::Editing
+            || self.p.draft.from != sender.email
+            || !self.p.accounts.contains(&sender)
+            || !self.sessions.contains_key(&sender.email)
+            || ctx.input(|i| i.viewport().close_requested())
+        {
             return;
         }
         self.confirm = Confirm::None;
@@ -78,6 +271,25 @@ impl Desk {
             self.notice = "Reopen your saved profile before sending.".into();
             return;
         }
+        if self.p.undo_seconds > 0 {
+            self.dirty();
+            self.flush();
+            if self.save_error {
+                return;
+            }
+            self.pending_send = Some(PendingSend {
+                deadline: Instant::now() + Duration::from_secs(u64::from(self.p.undo_seconds)),
+                sender,
+                draft: self.p.draft.clone(),
+            });
+            self.notice.clear();
+            ctx.request_repaint();
+            return;
+        }
+        self.start_submission(ctx, sender, auth);
+    }
+
+    fn start_submission(&mut self, ctx: &egui::Context, sender: Account, auth: Session) {
         let draft = match self.p.begin_submission(&sender.email) {
             Ok(d) => d,
             Err(e) => {
@@ -148,6 +360,9 @@ impl Desk {
         ui.label(egui::RichText::new(message).strong());
         ui.label(format!("{} → {}", self.p.draft.from, self.p.draft.to));
         ui.label(&self.p.draft.subject);
+        for file in &self.p.draft.files {
+            ui.label(format!("{} · {} byte", file.name(), file.size()));
+        }
         ui.horizontal_wrapped(|ui| {
             if self.confirm == Confirm::Discard {
                 if ui
@@ -216,6 +431,8 @@ mod tests {
     fn old_profile_and_failed_review_do_not_mark_a_send() {
         let old: Profile = serde_json::from_str(r#"{"draft":{"body":"old"}}"#).unwrap();
         assert_eq!(old.submission, Submission::Editing);
+        assert!(old.draft.files.is_empty());
+        assert_eq!(old.undo_seconds, 10);
         let mut p = ready();
         assert!(p.begin_submission("other@example.invalid").is_err());
         p.draft.to = "bad".into();
@@ -240,6 +457,158 @@ mod tests {
         assert_eq!(p.mail[0].bcc, original.bcc);
         assert!(p.file_sent().is_err());
         assert_eq!(p.mail.len(), 1);
+    }
+    fn attachment() -> OutgoingFile {
+        OutgoingFile::from_bytes("timetable.txt", b"Saturday".to_vec()).unwrap()
+    }
+
+    fn queued(ctx: &egui::Context) -> Desk {
+        let mut desk = Desk::new(ctx, true, View::Compose);
+        desk.p = ready();
+        desk.demo = false;
+        // Invalid endpoints and no credentials. These fixtures cannot contact a server.
+        let sender = Account {
+            email: desk.p.draft.from.clone(),
+            ..Default::default()
+        };
+        let auth = Session::password(Secret::default());
+        desk.sessions.insert(sender.email.clone(), auth);
+        desk.p.accounts.push(sender.clone());
+        desk.p.draft.files.push(attachment());
+        desk.pending_send = Some(PendingSend {
+            deadline: Instant::now() + Duration::from_secs(10),
+            sender,
+            draft: desk.p.draft.clone(),
+        });
+        desk
+    }
+
+    #[test]
+    fn only_a_reviewed_draft_can_start_the_delay() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        desk.cancel_send();
+        let sender = desk.p.accounts[0].clone();
+        let auth = desk.sessions[&sender.email].clone();
+        #[cfg(windows)]
+        let folder = std::env::temp_dir().join(format!("mailwiz-undo-{}", std::process::id()));
+        #[cfg(windows)]
+        {
+            std::fs::create_dir(&folder).unwrap();
+            desk.path = Some(folder.join("mailbox.v1"));
+        }
+        desk.submit_reviewed(&ctx, sender.clone(), auth.clone());
+        assert!(desk.pending_send.is_none() && desk.job.is_none());
+        desk.confirm = Confirm::Send;
+        desk.submit_reviewed(&ctx, sender, auth);
+        assert!(desk.pending_send.is_some() && desk.job.is_none());
+        assert_eq!(desk.p.submission, Submission::Editing);
+        desk.cancel_send();
+        assert_eq!(desk.p.draft.files.len(), 1);
+        #[cfg(windows)]
+        {
+            let path = desk.path.unwrap();
+            let saved = Profile::load(&path).unwrap();
+            assert!(saved.draft == desk.p.draft);
+            assert_eq!(saved.submission, Submission::Editing);
+            std::fs::remove_file(path).unwrap();
+            std::fs::remove_dir(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn countdown_is_never_restored_and_navigation_cancels() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        let deadline = desk.pending_send.as_ref().unwrap().deadline;
+        desk.finish_countdown(&ctx, deadline - Duration::from_secs(1));
+        assert!(desk.pending_send.is_some() && desk.job.is_none());
+        let restored: Profile =
+            serde_json::from_slice(&serde_json::to_vec(&desk.p).unwrap()).unwrap();
+        assert!(restored.draft == desk.p.draft);
+        assert_eq!(restored.submission, Submission::Editing);
+        desk.go(View::Inbox);
+        desk.finish_countdown(&ctx, deadline);
+        assert!(desk.pending_send.is_none() && desk.job.is_none());
+        assert!(desk.p.draft == restored.draft);
+    }
+
+    #[test]
+    fn stalled_timer_or_changed_session_or_draft_cannot_send() {
+        let ctx = egui::Context::default();
+        for case in 0..6 {
+            let mut desk = queued(&ctx);
+            let mut at = desk.pending_send.as_ref().unwrap().deadline;
+            match case {
+                0 => at += Duration::from_secs(4),
+                1 => desk.p.draft.bcc.clear(),
+                2 => desk.sessions.clear(),
+                3 => desk.p.accounts.clear(),
+                4 => desk.p.draft.files.clear(),
+                _ => desk.save_error = true,
+            }
+            desk.finish_countdown(&ctx, at);
+            assert!(desk.pending_send.is_none() && desk.job.is_none());
+            assert_eq!(desk.p.submission, Submission::Editing);
+        }
+    }
+
+    #[test]
+    fn failed_authorization_returns_only_the_matching_marked_draft_to_editing() {
+        let ctx = egui::Context::default();
+        for changed in [false, true] {
+            let mut desk = queued(&ctx);
+            let deadline = desk.pending_send.as_ref().unwrap().deadline;
+            desk.finish_countdown(&ctx, deadline);
+            assert_eq!(desk.p.submission, Submission::CheckDelivery);
+            if changed {
+                desk.p.draft.subject.push('!');
+            }
+            let start = Instant::now();
+            while desk.job.is_some() && start.elapsed() < Duration::from_secs(5) {
+                desk.poll(&ctx);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(desk.job.is_none() && desk.pending_send.is_none());
+            assert!(desk.notice.starts_with("Not sent."));
+            assert_eq!(
+                desk.p.submission,
+                if changed {
+                    Submission::CheckDelivery
+                } else {
+                    Submission::Editing
+                }
+            );
+            assert_eq!(desk.p.draft.files.len(), 1);
+        }
+    }
+
+    #[test]
+    fn late_files_cannot_follow_a_replaced_or_queued_draft() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        desk.accept_file(desk.draft_epoch, attachment());
+        assert_eq!(desk.p.draft.files.len(), 1);
+        desk.cancel_send();
+        let epoch = desk.draft_epoch;
+        desk.reset_draft();
+        desk.accept_file(epoch, attachment());
+        assert!(desk.p.draft.empty());
+        desk.confirm = Confirm::Send;
+        desk.accept_file(desk.draft_epoch, attachment());
+        assert!(!desk.p.draft.empty() && desk.confirm == Confirm::None);
+    }
+
+    #[test]
+    fn sent_copy_has_metadata_only() {
+        let mut p = ready();
+        p.draft.files.push(attachment());
+        p.submission = Submission::Accepted("2026-03-01T10:01:00Z".into());
+        p.file_sent().unwrap();
+        let file = &p.mail[0].data.attachments[0];
+        assert_eq!(file.name, "timetable.txt");
+        assert_eq!(file.size, 8);
+        assert!(p.draft.empty() && p.mail[0].matches("has:attachment timetable"));
     }
     #[test]
     fn signature_limit_is_atomic() {

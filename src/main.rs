@@ -16,6 +16,7 @@ mod ui;
 use eframe::egui::{self, Key};
 use jobs::{Change, Job, Secret};
 use mailwiz_delivery::Account;
+use mailwiz_signin::Session;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -69,6 +70,7 @@ struct Login {
     client_id: String,
     client_secret: Secret,
     browser: bool,
+    renew: bool,
 }
 #[derive(Default, Clone, PartialEq)]
 enum Confirm {
@@ -88,7 +90,8 @@ struct Desk {
     folder: Folder,
     account: Option<String>,
     login: Login,
-    sessions: HashMap<String, Secret>,
+    sessions: HashMap<String, Session>,
+    pending_send: Option<submission::PendingSend>,
     query: String,
     attached: bool,
     oldest: bool,
@@ -153,6 +156,7 @@ impl Desk {
             account: None,
             login: Login::default(),
             sessions: Default::default(),
+            pending_send: None,
             query: String::new(),
             attached: false,
             oldest: false,
@@ -190,6 +194,7 @@ impl Desk {
         }
     }
     fn go(&mut self, v: View) {
+        self.cancel_send();
         if v != View::Calendar {
             self.p.agenda.cancel_review();
         }
@@ -238,20 +243,12 @@ impl Desk {
         }
         let item = &self.p.mail[i];
         let d = &item.data;
-        let sender = d
-            .from
-            .rsplit_once('<')
-            .map_or(d.from.as_str(), |(_, s)| s.trim_end_matches('>'));
-        let addr = if forward
-            || d.from.contains([',', ';'])
-            || d.from.matches('@').count() != 1
-            || sender.contains([',', ';'])
-            || mailwiz_delivery::validate_mailbox(sender).is_err()
-        {
+        let addr = if forward {
             String::new()
         } else {
-            sender.to_string()
+            item.reply_address().to_owned()
         };
+        self.notice.clear();
         let prefix = if forward {
             "Fwd: "
         } else if d.subject.to_lowercase().starts_with("re:") {
@@ -268,6 +265,24 @@ impl Desk {
                 .map(|s| format!("> {s}\n"))
                 .collect::<String>()
         };
+        if !forward {
+            let sv = self.p.appearance.sv;
+            if addr.is_empty() {
+                self.notice = t(
+                    sv,
+                    "Check the original and enter a single reply address.",
+                    "Kontrollera originalet och ange en svarsadress.",
+                )
+                .into();
+            } else if d.reply_to.is_some() && d.reply_to != d.from_addr {
+                self.notice = t(
+                    sv,
+                    "Reply-To differs from the sender. Check the recipient.",
+                    "Svarsadressen skiljer sig från avsändaren. Kontrollera mottagaren.",
+                )
+                .into();
+            }
+        }
         let draft = Draft {
             from: item.account.clone(),
             to: addr,
@@ -281,6 +296,7 @@ impl Desk {
         self.dirty();
     }
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.cancel_send();
         if self.p.agenda.reviewing() {
             self.notice = t(
                 self.p.appearance.sv,
@@ -297,6 +313,7 @@ impl Desk {
         }
     }
     fn choose(&mut self, ctx: &egui::Context) {
+        self.cancel_send();
         if self.job.is_none()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Mail & calendar", &["eml", "emlx", "mbox", "ics"])
@@ -333,10 +350,14 @@ impl Desk {
         }
         match result {
             Err(e) => self.notice = e,
+            Ok(Change::Attached(epoch, file)) => self.accept_file(epoch, file),
             Ok(Change::Mail(batch, skipped)) => {
                 let account = batch.first().map(|m| m.account.clone());
-                match self.p.insert(batch) {
-                    Ok(n) => {
+                match self.p.insert_with_updates(batch) {
+                    Ok((n, upgraded)) => {
+                        if upgraded {
+                            self.dirty();
+                        }
                         self.notice = format!("{n} new messages · {skipped} skipped");
                         if n > 0 {
                             self.folder(Folder::Inbox);
@@ -360,6 +381,17 @@ impl Desk {
                     Err(e) => e.to_string(),
                 };
                 self.dirty();
+            }
+            Ok(Change::BeforeSmtp(d, reason)) => {
+                if self.p.draft == d && self.p.submission == Submission::CheckDelivery {
+                    self.p.submission = Submission::Editing;
+                    self.dirty();
+                    self.flush();
+                }
+                self.notice = format!(
+                    "{} {reason}",
+                    t(self.p.appearance.sv, "Not sent.", "Inte skickat.")
+                );
             }
             Ok(Change::Sent(d)) => {
                 if self.p.draft == d && self.p.submission == Submission::CheckDelivery {
@@ -418,7 +450,13 @@ impl eframe::App for Desk {
         self.p.appearance.apply(ui.ctx());
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
-        self.shortcut(ui);
+        if self.pending_send.is_some() {
+            if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)) {
+                self.cancel_send();
+            }
+        } else {
+            self.shortcut(ui);
+        }
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
             self.open(&ctx, path)
@@ -432,6 +470,7 @@ impl eframe::App for Desk {
         match self.view {
             View::Inbox => self.inbox(ui),
             View::Calendar => self.calendar(ui),
+            View::Compose if self.pending_send.is_some() => self.undo_panel(ui),
             View::Compose => self.compose(ui),
             View::Accounts => self.accounts(ui),
             View::Appearance => {
@@ -464,7 +503,7 @@ impl eframe::App for Desk {
             if self.save_error && !self.quit_unsaved {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
-            if self.job.is_some() {
+            if self.job.as_ref().is_some_and(|job| !job.can_close) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.notice = "Wait for the current operation before closing.".into();
             }
@@ -477,6 +516,22 @@ impl eframe::App for Desk {
 fn self_check() -> anyhow::Result<()> {
     let p = demo::load();
     anyhow::ensure!(p.mail.len() == 8, "Reader fixtures failed");
+    anyhow::ensure!(
+        p.mail[0].reply_address() == "mira@example.org",
+        "Reply address check failed"
+    );
+    let draft = Draft {
+        from: "sender@example.invalid".into(),
+        to: "recipient@example.invalid".into(),
+        subject: "Test".into(),
+        body: "Demo".into(),
+        files: vec![
+            mailwiz_delivery::OutgoingFile::from_bytes("demo.txt", b"fixture".to_vec())
+                .map_err(anyhow::Error::msg)?,
+        ],
+        ..Default::default()
+    };
+    draft.validate().map_err(anyhow::Error::msg)?;
     let mut cal = mailwiz_agenda::Agenda::default();
     let event = &p.mail[2].data.calendar;
     anyhow::ensure!(cal.import(event).ok() == Some(1), "Calendar fixture failed");
@@ -572,6 +627,39 @@ mod tests {
         assert_ne!(d.draft_epoch, old);
         assert!(d.p.draft.empty() && !d.cc);
         assert_eq!(d.p.submission, Submission::Editing);
+    }
+    #[test]
+    fn explicit_reply_target_never_copies_cc_or_silently_falls_back() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        for (header, expected) in [
+            ("", "sender@example.invalid"),
+            (
+                "Reply-To: Support <help@example.invalid>\r\n",
+                "help@example.invalid",
+            ),
+            ("Reply-To: a@example.invalid, b@example.invalid\r\n", ""),
+            ("Reply-To: invalid\r\n", ""),
+            (
+                "Reply-To: support@example.invalid\r\nReply-To: other@example.invalid\r\n",
+                "",
+            ),
+        ] {
+            let raw = format!(
+                "From: Person <sender@example.invalid>\r\nCc: team@example.invalid\r\n{header}Subject: Test\r\n\r\nHello"
+            );
+            let msg = sandbox::parse(raw.as_bytes()).unwrap().remove(0);
+            assert_eq!(msg.cc, "team@example.invalid");
+            desk.p.mail = vec![Item::new(msg, "owner@example.invalid")];
+            desk.reply(0, false);
+            assert_eq!(desk.p.draft.to, expected);
+            assert!(desk.p.draft.cc.is_empty() && desk.p.draft.bcc.is_empty());
+            assert!(desk.job.is_none() && desk.confirm == Confirm::None);
+            desk.reset_draft();
+            desk.reply(0, true);
+            assert!(desk.p.draft.to.is_empty());
+            desk.reset_draft();
+        }
     }
     #[test]
     fn selfcheck() {

@@ -1,11 +1,14 @@
 #![forbid(unsafe_code)]
 //! TLS-only delivery. These calls block. Run them on a worker with ephemeral credentials.
 
+mod files;
 mod inbox;
+
+pub use files::{OutgoingFile, validate_files};
 
 use lettre::{
     Address, Message, SmtpTransport, Transport,
-    message::header::ContentType,
+    message::{MultiPart, SinglePart, header::ContentType},
     transport::smtp::authentication::{Credentials, Mechanism},
 };
 use serde::{Deserialize, Serialize};
@@ -185,7 +188,20 @@ pub fn validate_message(
     subject: &str,
     body: &str,
 ) -> Result<(), String> {
-    message(from, to, cc, bcc, subject, body).map(drop)
+    validate_with_files(from, to, cc, bcc, subject, body, &[])
+}
+
+/// Preflight one immutable draft, including the exact attachment snapshots.
+pub fn validate_with_files(
+    from: &str,
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    subject: &str,
+    body: &str,
+    files: &[OutgoingFile],
+) -> Result<(), String> {
+    message(from, to, cc, bcc, subject, body, files).map(drop)
 }
 
 fn message(
@@ -195,7 +211,9 @@ fn message(
     bcc: &str,
     subject: &str,
     body: &str,
+    files: &[OutgoingFile],
 ) -> Result<Message, String> {
+    validate_files(files)?;
     if subject.len() > 900 || subject.chars().any(char::is_control) {
         return Err("Use a single subject line of up to 900 UTF-8 bytes.".into());
     }
@@ -219,11 +237,19 @@ fn message(
         // Lettre adds these addresses to the SMTP envelope and removes the Bcc header.
         builder = builder.bcc(address.into());
     }
-    builder
-        .subject(subject)
-        .header(ContentType::TEXT_PLAIN)
-        .body(body.to_owned())
-        .map_err(|_| "Check the sender, recipient and message text.".into())
+    let builder = builder.subject(subject);
+    if files.is_empty() {
+        builder
+            .header(ContentType::TEXT_PLAIN)
+            .body(body.to_owned())
+    } else {
+        let mut mixed = MultiPart::mixed().singlepart(SinglePart::plain(body.to_owned()));
+        for file in files {
+            mixed = mixed.singlepart(file.part()?);
+        }
+        builder.multipart(mixed)
+    }
+    .map_err(|_| "Check the sender, recipient and message text.".into())
 }
 
 fn smtp_builder(
@@ -274,7 +300,22 @@ pub fn send_many(
     subject: &str,
     body: &str,
 ) -> Result<(), String> {
-    let mail = message(&account.email, to, cc, bcc, subject, body)?;
+    send_with_files(account, secret, to, cc, bcc, subject, body, &[])
+}
+
+/// Submit exactly the selected snapshots. No file is reopened at send time.
+#[allow(clippy::too_many_arguments)]
+pub fn send_with_files(
+    account: &Account,
+    secret: &str,
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    subject: &str,
+    body: &str,
+    files: &[OutgoingFile],
+) -> Result<(), String> {
+    let mail = message(&account.email, to, cc, bcc, subject, body, files)?;
     let transport = smtp_builder(account, secret)?.build();
     transport.send(&mail).map_err(|error| {
         if error.is_tls() {
@@ -377,13 +418,15 @@ mod tests {
             "a@b\0",
             "x\u{85}y",
         ] {
-            assert!(message(FROM, TO, text, "", "", "").is_err());
-            assert!(message(FROM, TO, "", text, "", "").is_err());
-            assert!(message(FROM, TO, "", "", text, "").is_err());
-            assert!(message(text, TO, "", "", "", "").is_err());
+            assert!(validate_message(FROM, TO, text, "", "", "").is_err());
+            assert!(validate_message(FROM, TO, "", text, "", "").is_err());
+            assert!(validate_message(FROM, TO, "", "", text, "").is_err());
+            assert!(validate_message(text, TO, "", "", "", "").is_err());
         }
-        assert!(message(FROM, TO, "", "", "subject", &"a".repeat(MAX_MESSAGE + 1)).is_err());
-        assert!(message(FROM, TO, "", "", "", "body\0").is_err());
+        assert!(
+            validate_message(FROM, TO, "", "", "subject", &"a".repeat(MAX_MESSAGE + 1)).is_err()
+        );
+        assert!(validate_message(FROM, TO, "", "", "", "body\0").is_err());
     }
 
     #[test]
@@ -397,11 +440,11 @@ mod tests {
             "x@a.test,",
             "a@b.test,,d@test.invalid",
         ] {
-            assert!(message(FROM, invalid, TO, TO, "Subject", "").is_err());
+            assert!(validate_message(FROM, invalid, TO, TO, "Subject", "").is_err());
         }
         let many = vec![TO; 100].join(",");
-        assert!(message(FROM, &many, "", "", "Hello", "Hi").is_ok());
-        assert!(message(FROM, &many, "", TO, "Hello", "Hi").is_err());
+        assert!(validate_message(FROM, &many, "", "", "Hello", "Hi").is_ok());
+        assert!(validate_message(FROM, &many, "", TO, "Hello", "Hi").is_err());
     }
 
     #[test]
@@ -413,6 +456,7 @@ mod tests {
             "blind@example.invalid, private@example.invalid",
             "Reiseplan – 確認",
             "Hello\r\n.<b>Plain text</b>\r\n",
+            &[],
         )
         .unwrap();
         let mut envelope: Vec<String> = msg
@@ -437,6 +481,79 @@ mod tests {
             assert!(!headers.contains(hidden));
         }
         assert!(headers.contains("content-type: text/plain"));
+    }
+
+    #[test]
+    fn multipart_carries_only_the_selected_bytes_and_keeps_bcc_private() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let payload = b"\0\xff.\r\nBcc: embedded@example.invalid\r\n--boundary\r\n".repeat(12);
+        let picked = OutgoingFile::from_bytes("photo.bin", payload.clone()).unwrap();
+        let second =
+            OutgoingFile::from_bytes("Öppet möte.txt", b"line 1\nline 2".to_vec()).unwrap();
+        let files = [picked, second];
+        let hidden = "blind@example.invalid";
+        validate_with_files(
+            FROM,
+            TO,
+            "copy@example.invalid",
+            hidden,
+            "Review",
+            "Visible",
+            &files,
+        )
+        .unwrap();
+        let msg = message(
+            FROM,
+            TO,
+            "copy@example.invalid",
+            hidden,
+            "Review",
+            "Visible",
+            &files,
+        )
+        .unwrap();
+        assert!(msg.envelope().to().iter().any(|a| a.to_string() == hidden));
+        let wire = String::from_utf8(msg.formatted()).unwrap();
+        assert!(!wire.contains(hidden) && !wire.to_lowercase().contains("bcc:"));
+        assert!(wire.contains("Content-Type: multipart/mixed"));
+        assert!(wire.contains("Content-Type: text/plain; charset=utf-8"));
+        assert!(wire.contains("\r\n\r\nVisible\r\n"));
+        assert!(wire.contains("filename=\"photo.bin\""));
+        assert!(wire.contains("%C3%96ppet%20m%C3%B6te.txt"));
+        assert_eq!(wire.matches("Content-Disposition: attachment;").count(), 2);
+        assert_eq!(
+            wire.matches("Content-Type: application/octet-stream")
+                .count(),
+            2
+        );
+        let encoded = wire
+            .split("Content-Transfer-Encoding: base64\r\n\r\n")
+            .skip(1);
+        let recovered: Vec<_> = encoded
+            .map(|part| {
+                let (data, _) = part.split_once("\r\n--").unwrap();
+                assert!(data.lines().all(|line| line.len() <= 76));
+                STANDARD.decode(data.replace("\r\n", "")).unwrap()
+            })
+            .collect();
+        assert_eq!(recovered, [payload, b"line 1\nline 2".to_vec()]);
+    }
+
+    #[test]
+    fn multipart_preflight_rejects_bad_lists_before_opening_a_connection() {
+        let file = OutgoingFile::from_bytes("empty.bin", vec![]).unwrap();
+        let files = vec![file; 9];
+        assert!(validate_with_files(FROM, TO, "", "", "", "", &files).is_err());
+        assert!(validate_with_files(FROM, TO, "", "", "line\nbreak", "", &files[..1]).is_err());
+        assert!(validate_with_files(FROM, TO, "", "", "", "bad\0", &files[..1]).is_err());
+        let a = Account {
+            email: FROM.into(),
+            ..Account::default()
+        };
+        assert_eq!(
+            send_with_files(&a, "example", TO, "", "", "", "", &files),
+            validate_files(&files)
+        );
     }
 
     #[test]
@@ -506,7 +623,7 @@ mod tests {
                 }
             }
         });
-        let mail = message(FROM, TO, "", "", "Synthetic", "Preview").unwrap();
+        let mail = message(FROM, TO, "", "", "Synthetic", "Preview", &[]).unwrap();
         assert!(transport.send(&mail).is_err());
         peer.join().unwrap();
     }
