@@ -17,6 +17,7 @@ fn month(day: &str) -> Agenda {
 
 struct Frame {
     cells: Vec<Rect>,
+    outline: Option<Rect>,
     labels: BTreeMap<String, Pos2>,
     actions: bool,
     dirty: bool,
@@ -48,6 +49,7 @@ fn draw(ctx: &Context, agenda: &mut Agenda, size: Vec2, sv: bool, events: Vec<In
     );
     let mut labels = BTreeMap::new();
     let mut cells = Vec::new();
+    let mut outline = None;
     for shape in out.shapes {
         match shape.shape {
             Shape::Text(t) if !t.galley.text().is_empty() => {
@@ -65,7 +67,13 @@ fn draw(ctx: &Context, agenda: &mut Agenda, size: Vec2, sv: bool, events: Vec<In
                     && r.rect.width() > 30.
                     && r.rect.height() > 30. =>
             {
-                cells.push(r.rect);
+                // The inward-facing outline closes the cropped right/bottom
+                // edges of the month. Only centered strokes delimit days.
+                match r.stroke_kind {
+                    egui::StrokeKind::Middle => cells.push(r.rect),
+                    egui::StrokeKind::Inside => outline = Some(r.rect),
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -73,6 +81,7 @@ fn draw(ctx: &Context, agenda: &mut Agenda, size: Vec2, sv: bool, events: Vec<In
     Frame {
         labels,
         cells,
+        outline,
         dirty,
         actions,
     }
@@ -117,6 +126,7 @@ fn full_month_fills_the_surface_at_every_width_and_week_count() {
             assert_eq!(frame.cells.len(), weeks * 7, "{size:?} {date}");
             let first = frame.cells[0];
             let last = frame.cells[weeks * 7 - 1];
+            assert_eq!(frame.outline, Some(first.union(last)));
             assert!(
                 first.left() <= 10. && last.right() >= size.x - 10.,
                 "{size:?} {first:?} {last:?}"
