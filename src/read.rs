@@ -19,6 +19,7 @@ impl Desk {
         let sv = self.p.appearance.sv;
         let compact = ui.available_width() < 570.;
         let mut focus_find = false;
+        let mut save_sender = false;
         ui.horizontal(|ui| {
             if !split
                 && ui
@@ -83,6 +84,20 @@ impl Desk {
                     {
                         ui.ctx().copy_text(m.data.from.clone());
                         ui.close()
+                    }
+                    if !m.sent
+                        && let Some(addr) = m.data.from_addr.as_deref()
+                        && mailwiz_delivery::validate_mailbox(addr).is_ok()
+                        && ui
+                            .button(t(
+                                sv,
+                                "Save sender to People…",
+                                "Spara avsändare i Kontakter…",
+                            ))
+                            .clicked()
+                    {
+                        save_sender = true;
+                        ui.close();
                     }
                     if !m.trash {
                         if m.snooze > now() {
@@ -187,6 +202,27 @@ impl Desk {
                 }
             });
         });
+        if save_sender {
+            let letter = &self.p.mail[i].data;
+            if let Some(addr) = &letter.from_addr {
+                // A sender can propose a name but cannot write to the address
+                // book or replace a stored name. Ignore the Reply-To header.
+                let name = if letter.from.contains('<') {
+                    sender(letter)
+                } else {
+                    ""
+                };
+                self.people.start(&self.p.book, name, addr);
+                self.go(View::People);
+                self.notice = t(
+                    sv,
+                    "Verify the sender and address before saving.",
+                    "Kontrollera avsändaren och adressen innan du sparar.",
+                )
+                .into();
+            }
+            return;
+        }
         if self.p.mail[i].trash
             && matches!(&self.confirm,Confirm::Delete(key) if *key==self.p.mail[i].key)
         {

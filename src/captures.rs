@@ -20,6 +20,9 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
         "compact",
         "undo",
         "compact-compose",
+        "compact-people",
+        "people",
+        "edit-person",
     ];
     if scene >= names.len() {
         return;
@@ -81,6 +84,11 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
                 app.go(View::Compose);
                 app.notice.clear();
             }
+            11 => app.go(View::People),
+            12 => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1230., 770.))),
+            13 => app
+                .people
+                .start(&app.p.book, "Mira Lind", "mira@example.org"),
             _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }

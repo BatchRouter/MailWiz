@@ -1,6 +1,6 @@
 # MailWiz security and privacy
 
-MailWiz 0.1.3 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
+MailWiz 0.1.4 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
 
 ## Opening mail
 
@@ -27,6 +27,10 @@ The host bounds the file read on the opened handle. A batch that would exceed 2,
 ## Server and local boundaries
 
 Provider access happens outside the decoder. Account setup uses local domain hints. Sign-in requires an explicit action. Optional timed inbox checks use already connected sessions while viewing mail. They stop after a failed check or a new connection. Browser OAuth uses PKCE and state with a loopback callback. The mail preview uses read-only IMAP commands, even when the provider requires broad permissions. Browser renewal is off by default. With explicit opt-in, a provider refresh token can be held in memory while connected. The application uses fixed token endpoints and replaces a rotated credential. It never writes the token to the profile. A session can expire. Closing MailWiz can abandon sign-in. Closing the browser alone may leave a pending request until timeout. SMTP submission needs a separate review action. TLS protects transport to a configured server, not end-to-end content. Only use mail servers you trust. A malicious configured server can see the credentials supplied to it.
+
+People is local to the current profile and shared by its mailboxes. The app never builds a contact list from incoming mail. Saving a sender requires review and uses the parsed From address. Recipient suggestions come from explicitly saved contacts. Deleting a contact leaves completed drafts and messages unchanged.
+
+Microsoft desktop manifest import reads at most 64 KiB plus one overflow byte. The public client section must include the supported localhost redirect. Only the application ID is used, never a tenant, server, redirect or permission taken from the file. Verify the registration owner before consenting. An accepted file proves neither provider approval nor ownership.
 
 When you select a Google Desktop JSON file, MailWiz reads up to 64 KiB plus one byte for overflow detection. It accepts installed-app registrations with loopback redirects and fixed service metadata. It never uses an imported URL to authorize, exchange a token or deliver mail. Use a file you trust and protect the original separately. A manually supplied public ID can be saved with the connected account. Forget removes that ID. Application secrets and the original JSON stay outside the profile.
 

@@ -49,7 +49,18 @@ pub(crate) enum Submission {
 }
 
 impl Draft {
+    pub const RECIPIENT_LIMIT: usize = 2048;
+
     pub fn validate(&self) -> Result<(), String> {
+        if [&self.to, &self.cc, &self.bcc]
+            .iter()
+            .any(|s| s.chars().count() > Self::RECIPIENT_LIMIT)
+        {
+            return Err(
+                "Use up to 2,048 characters in each recipient field. Check the last address."
+                    .into(),
+            );
+        }
         mailwiz_delivery::validate_with_files(
             &self.from,
             &self.to,
@@ -439,6 +450,23 @@ mod tests {
         assert!(p.begin_submission("m@example.invalid").is_err());
         assert_eq!(p.submission, Submission::Editing);
     }
+    #[test]
+    fn oversized_recipient_pastes_cannot_send_even_with_a_valid_suffix() {
+        let list = (0..90)
+            .map(|i| format!("person{i}@example.invalid"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(list.len() > Draft::RECIPIENT_LIMIT);
+        for field in 0..3 {
+            let mut p = ready();
+            let d = &mut p.draft;
+            *[&mut d.to, &mut d.cc, &mut d.bcc][field] = list.clone();
+            assert!(d.validate().unwrap_err().contains("2,048"));
+            assert!(p.begin_submission("m@example.invalid").is_err());
+            assert_eq!(p.submission, Submission::Editing);
+        }
+    }
+
     #[test]
     fn uncertain_after_restart_and_accepted_when_full_cannot_resend() {
         let mut p = ready();

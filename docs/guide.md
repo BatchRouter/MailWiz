@@ -40,9 +40,15 @@ Inspect the full address. Display names, dates, links and attachment labels come
 
 **Reply** uses a single checked Reply-To address when present. Otherwise it uses the parsed sender address. Check the recipient, particularly when Reply-To differs from the sender. Enter an address yourself for ambiguous recipients or previously imported mail without parsed address information. Received Cc addresses appear in the reader and stay out of the reply. A reply to a local Sent copy goes to a single To address. Replies and forwards quote short originals as text and omit originals over 48,000 bytes or 500 lines. Files from the original are always omitted.
 
+## People
+
+Open [People](people.md) or start with `mailwiz --people`. To add the sender of a message, choose **More** and **Save sender to People…**. Check the proposed name and the full From address before saving. Reply-To can be different. The app never saves senders automatically.
+
+When composing, click an empty address field or type part of a name in To, Cc or Bcc. Choose a matching contact to insert the bare address. For another person, type a comma and start a new name. Suggestions come only from the local address book. A completed address remains unchanged. If a draft is already in progress, opening a message from People leaves that draft intact.
+
 ## Write and send
 
-**Compose** reopens the current draft. Select a connected sender. Enter email addresses separated by commas, without display names. Use **Cc / Bcc** for additional recipients. Under **Sending options**, **Edit signature** changes your saved text. Choose **Signature** to insert it. Drafts are local and the message body is plain text.
+**Compose** reopens the current draft. Select a connected sender. Enter email addresses separated by commas, without display names. Use **Cc / Bcc** for additional recipients. Each recipient field accepts up to 2,048 characters. If a paste exceeds that limit, check the last address and shorten the list before sending. Under **Sending options**, **Edit signature** changes your saved text. Choose **Signature** to insert it. Drafts are local and the message body is plain text.
 
 ### Attach a file
 
@@ -76,11 +82,11 @@ Use **Settings** to choose English or Swedish, follow the shared Wiz theme, swit
 
 | Action | Windows and Linux |
 | --- | --- |
-| Mail / Calendar | Ctrl+1 / Ctrl+2 |
+| Mail / Calendar / People | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Open file | Ctrl+O |
 | Compose or reopen draft | Ctrl+N |
 | Reply | Ctrl+R |
-| Search mail or settings | Ctrl+F |
+| Search mail, People or settings | Ctrl+F |
 | Settings | Ctrl+, |
 | Return or cancel | Escape |
 
@@ -88,6 +94,6 @@ Use Command in place of Ctrl on macOS.
 
 ## Where the data lives
 
-Windows uses the signed-in user's DPAPI protection for the local mailbox, account server settings, appearance, calendar and draft under `%LOCALAPPDATA%\MailWiz`. Other programs running as the same Windows user may still be able to access it. Only one window can own a profile. A locked or unreadable profile opens in a temporary session and the existing file is preserved. Use an absolute `MAILWIZ_HOME` to choose another folder for testing. Demo data and all credentials are session-only. On macOS and Linux the entire mailbox, settings, calendar and draft are session-only in this release. Export calendar changes and keep important draft text elsewhere before closing.
+Windows uses the signed-in user's DPAPI protection for the local mailbox, account server settings, appearance, contacts, calendar and draft under `%LOCALAPPDATA%\MailWiz`. Other programs running as the same Windows user may still be able to access it. Only one window can own a profile. A locked or unreadable profile opens in a temporary session and the existing file is preserved. Use an absolute `MAILWIZ_HOME` to choose another folder for testing. Demo data and all credentials are session-only. On macOS and Linux the entire mailbox, settings, contacts, calendar and draft are session-only in this release. Export calendar changes and keep important draft text elsewhere before closing.
 
 See the [security model](../SECURITY.md), [feature inventory](features.md) and [design research](research.md).

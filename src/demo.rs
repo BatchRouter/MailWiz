@@ -53,7 +53,10 @@ const MAIL: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 pub fn load() -> Profile {
-    let mut p = Profile::default();
+    let mut p = Profile {
+        book: crate::people::Book::demo(),
+        ..Default::default()
+    };
     let now = chrono::Local::now();
     for (i, (name, user, subject, body)) in MAIL.iter().enumerate() {
         let date = now - chrono::Duration::minutes([5, 29, 55, 120, 240, 1500, 1610, 2840][i]);

@@ -2,7 +2,7 @@
 
 Open **Accounts** and enter the full email address first. MailWiz suggests Gmail, Outlook, iCloud, Yahoo or Fastmail for recognized domains using a local list. The six provider choices remain available. Override a suggestion for a custom domain or choose **Custom** for another IMAP server. Changing provider keeps the address and clears credentials and server overrides.
 
-A suggestion only fills in settings. MailWiz contacts the mail service when you explicitly choose **Connect account** or **Continue with Google/Microsoft**. Setup and help links open their own sites when clicked. Demo mode lets you explore setup with sample data. Start MailWiz normally to connect or import credentials.
+Typing an address and importing a file both run locally. MailWiz contacts the mail service when you explicitly choose **Connect account** or **Continue with Google/Microsoft**. Setup and help links open their own sites when clicked. In demo mode you can explore setup with sample data. The file picker and connections are disabled. Start MailWiz normally to connect or import credentials.
 
 | Account | First choice in this preview | What you need |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ A suggestion only fills in settings. MailWiz contacts the mail service when you 
 | Gmail via browser | Sign in with Google | A Google Desktop app registration |
 | Outlook.com or Microsoft 365 | Continue with Microsoft | A Microsoft Entra desktop application ID and delegated mail access |
 
-The public preview ships without Google or Microsoft registrations. Provider approval and real mailbox access require a registered desktop application for browser sign-in. Registration details are developer settings. Enter your personal account password only on the provider's own website.
+For browser sign-in, a desktop registration identifies the app to the provider. The public preview needs your own registration. If your organization provides a MailWiz build with its registration included, enter your email address and choose **Continue with Google** or **Continue with Microsoft**. Enter your personal account password only on the provider's own website.
 
 ## Gmail in a few steps
 
@@ -19,35 +19,46 @@ The public preview ships without Google or Microsoft registrations. Provider app
 3. Paste the app password in the masked field and choose **Connect account**. MailWiz accepts the spaces Google uses to group characters. It checks the mailbox over TLS before starting the session.
 4. Sign out in **Accounts** to clear the session. Revoke the app password in Google Account settings if you stop using it or suspect exposure.
 
-Google recommends browser sign-in where available. App passwords may be unavailable on managed accounts, with security-key-only 2-Step Verification or with Advanced Protection. Choose **Sign in with Google** for the browser option. Keep your Google account protections enabled. [Google app password guidance](https://support.google.com/accounts/answer/185833)
+Google recommends browser sign-in where available. App passwords may be unavailable on managed accounts, with security-key-only 2-Step Verification or with Advanced Protection. If your account requires browser sign-in, choose **Sign in with Google** and follow the steps below. Keep your Google account protections enabled. [Google app password guidance](https://support.google.com/accounts/answer/185833)
 
 ## Browser sign-in
 
-Enter the mailbox address and choose **Gmail → Sign in with Google** or **Outlook**. MailWiz identifies the active desktop registration. A build with a built-in registration can go directly to the browser. Otherwise, import a Google Desktop app file or enter the public application ID using the provider instructions below. If issued, enter the Google desktop client secret in the masked field. Choose **Continue with Google** or **Continue with Microsoft** and finish consent in the default browser within three minutes. Pick the same address you entered in MailWiz. Return to MailWiz for the mailbox result.
+1. Enter your email address. Choose **Gmail → Sign in with Google** or **Outlook**. The first screen shows setup options for the selected provider.
+2. If the screen asks for a registration, choose **Import Google Desktop JSON** or **Import Entra manifest**. For manual entry, paste the Microsoft client ID directly or expand **Enter client details manually** for Google. Review the public ID against a trusted registration. Correct an invalid ID to enable the Continue button.
+3. Choose **Continue with Google** or **Continue with Microsoft**. Pick the same address in the system browser and finish consent within three minutes. Return to MailWiz to check the mailbox result.
+
+**Server details** shows the incoming and outgoing endpoints for each preset. Custom servers always show the editable addresses. A failed file import clears the previous registration in the form. Select a replacement file before continuing.
 
 MailWiz checks the sender address and both server settings before opening the browser. The delivery worker checks the full preset again before using an access token. Select the original provider again if you see an unexpected server or username in a saved profile.
 
 MailWiz checks the registration format before launching your browser. The provider verifies the actual registration and permissions. If a connection fails, your public client ID and mailbox address remain in the form for another attempt. Re-enter any masked values. Leaving Accounts clears the form. Closing the browser tab alone can leave a pending attempt for up to three minutes. You can close MailWiz during sign-in. A new attempt starts with a new browser session.
 
-### Stay signed in while MailWiz is open
+### Stay signed in this session
 
-The checkbox starts off for each address and each connection. Leave it off to use a single access token. When that token expires, choose **Reconnect**. App passwords have their own provider rules.
+The checkbox starts off for each address and each connection. Leave it off to use a single access token. When that token expires, open **Accounts** to sign in again. App passwords have their own provider rules.
 
-For a long work session, select **Stay signed in while MailWiz is open** before continuing in your browser. This asks for permission to renew access. Google may show a fresh consent screen. Microsoft may ask for permission to maintain access. Your provider can decline renewal or issue only a short-lived access token.
+For a long work session, select **Stay signed in this session** before continuing in your browser. This asks for permission to renew access. Google may show a fresh consent screen. Microsoft may ask for permission to maintain access. Your provider can decline renewal or issue only a short-lived access token.
 
-MailWiz checks the access token before a mailbox operation. It can ask the same provider for a replacement in the final minute of the token lifetime. Optional interval checks can also trigger renewal. Renewal cannot send a message or retry a submission. If access was revoked, renewal failed or an account policy changed, choose **Reconnect** to authorize again. For an interrupted send, check delivery with your provider before taking any further action.
+MailWiz checks the access token before a mailbox operation. It can ask the same provider for a replacement in the final minute of the token lifetime. Optional interval checks can also trigger renewal. Renewal cannot send a message or retry a submission. If access was revoked, renewal failed or an account policy changed, sign in again from **Accounts**. For an interrupted send, check delivery with your provider before taking any further action.
 
 **Sign out**, **Forget** and closing MailWiz release the local session. MailWiz keeps renewal credentials in memory only. Browser cookies and previously approved permissions are separate. To withdraw provider consent, visit [Google account connections](https://myaccount.google.com/connections) or the [Microsoft consent portal](https://account.live.com/consent/Manage). For a managed mailbox, follow your organization’s guidance.
 
 ### Reconnect or forget an account
 
-Choose **Reconnect** on a saved account. After a successful browser authorization and mailbox connection, MailWiz remembers the public client ID with the account settings. Reconnect restores that ID only for a matching Gmail or Microsoft OAuth preset when the build has no bundled registration. For Gmail, select your JSON file again if that registration needs its desktop secret. **Sign out** ends the session. **Forget** removes the saved account and its public ID while keeping downloaded mail. App passwords, desktop secrets, bearer tokens and imported JSON stay out of the saved settings.
+After a successful browser authorization and mailbox connection, MailWiz remembers the public client ID with the account settings. In Windows these settings survive a restart. In the macOS and Linux previews they last for this session.
+
+- On a signed-out Outlook account, choose **Continue with Microsoft** to reopen your browser in one click. This requires the original server preset and either an intact saved ID or a bundled registration with no previous ID on file.
+- **Continue with Google** can also appear on signed-out accounts that used a complete bundled registration. For a personal Google registration, choose **Reconnect** and select the JSON again if Google issued a desktop secret.
+- Choose **Sign-in options** to review setup or request session renewal. The direct buttons always start with renewal off. If an account needs review, choose **Reconnect**. Only matching Google and Microsoft browser presets can restore an ID. If this build now has its own registration, review the sign-in form before authorizing a change.
+- While a form is in progress, finish it or choose **Clear form** to switch accounts. Clearing the form discards its temporary inputs. Signing out of another address preserves your setup.
+
+**Sign out** ends the session. **Forget** removes the saved account and its public ID while keeping downloaded mail. App passwords, desktop secrets, bearer tokens and imported JSON stay out of the saved settings.
 
 ## Gmail and Google Workspace
 
 1. Open [Google Cloud clients](https://console.cloud.google.com/auth/clients). In your project, configure the OAuth consent screen and audience. For an external app in testing, add the Google account as a test user. Create an OAuth client with the **Desktop app** type.
 2. Download the Desktop app client JSON from Google Cloud. In MailWiz, choose **Import Google Desktop JSON** and select that file from a trusted local folder. Check the client ID against your project before proceeding. MailWiz reads up to 64 KiB, extracts the ID and desktop secret, and uses its own Google endpoints. Your original JSON stays where you selected it. Keep it private.
-3. For manual entry, enter the client ID ending in `.apps.googleusercontent.com`. If Google issued a client secret for this desktop registration, enter it in the masked Google field. Use the same registration for both values.
+3. Under **Enter client details manually**, enter the client ID ending in `.apps.googleusercontent.com`. If Google issued a client secret for this desktop registration, enter it in the masked Google field. Use the same registration for both values.
 4. Allow the desktop loopback return to `http://127.0.0.1:<temporary port>/`. The app requests `https://mail.google.com/`, Google's full mail scope for IMAP and SMTP. Review the broad access shown on the consent screen. Public distribution with this restricted scope requires provider verification and may require a security assessment.
 5. Use IMAP `imap.gmail.com` on port 993 and SMTP `smtp.gmail.com` on port 465 with implicit TLS. Workspace policies can limit mail access.
 
@@ -56,9 +67,11 @@ Choose **Reconnect** on a saved account. After a successful browser authorizatio
 ## Outlook.com and Microsoft 365
 
 1. Open [Microsoft Entra](https://entra.microsoft.com/), choose **Entra ID → App registrations → New registration** and register an app supporting **Accounts in any organizational directory and personal Microsoft accounts** to support both through the common endpoint. Your organization may require administrator consent.
-2. Copy the **Application (client) ID** from **Overview** into MailWiz. Under **Authentication**, add the **Mobile and desktop applications** platform and register `http://localhost` for system-browser redirects. MailWiz chooses an available port for each session. The application uses the public native client authorization code flow with PKCE. The Microsoft provider takes only the Application (client) ID, a GUID.
+2. Under **Authentication**, add the **Mobile and desktop applications** platform and register `http://localhost` for system-browser redirects. MailWiz chooses an available port for each session. The application uses the public native client authorization code flow with PKCE.
 3. Add delegated Exchange Online permissions `IMAP.AccessAsUser.All` and `SMTP.Send`. The authorization request uses `https://outlook.office.com/IMAP.AccessAsUser.All` and `https://outlook.office.com/SMTP.Send`. A successful browser exchange still requires IMAP access and SMTP AUTH to be available for the mailbox.
 4. Check whether IMAP is enabled for your account. Outlook.com uses `outlook.office365.com` on 993 and `smtp-mail.outlook.com` on 587 with required STARTTLS. Microsoft 365 uses `smtp.office365.com` on 587. If your organization disables either protocol, follow your administrator’s email access policy.
+
+To fill in the ID, copy **Application (client) ID** from **Overview**. Alternatively, download the application's [Microsoft Graph manifest](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest) as JSON. Choose **Import Entra manifest** in MailWiz, then check the ID against **Overview**. Use only a trusted local file up to 64 KiB. MailWiz requires a desktop loopback entry of `http://localhost` or `http://localhost/` under `publicClient.redirectUris`. If `signInAudience` is present it must support the common sign-in endpoint. Only the public `appId` fills the form. The sign-in endpoints, redirect address, mail servers and permissions come from MailWiz. Importing the manifest starts no sign-in or permission request.
 
 [Microsoft desktop registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) · [Delegated Exchange permissions](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) · [Outlook.com settings](https://support.microsoft.com/en-us/outlook/pop-imap-and-smtp-settings-for-outlook-com) · [Exchange SMTP policy](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission)
 
@@ -80,5 +93,5 @@ The client uses the provider’s declared access lifetime and checks elapsed tim
 
 - If the system browser stays on a blank tab, check that localhost resolves to the local computer and that local security software allows the browser to reach the temporary port. A retry generates a new sign-in URL.
 - If consent is refused, check the selected test user, allowed audiences and provider restrictions. If token exchange fails, check that the registration is for a desktop application and that the Google registration fields are paired correctly. A successful browser consent followed by a mailbox error can indicate an address mismatch, missing permission, or blocked IMAP or SMTP.
-- From the repository root, run `cargo test --locked --manifest-path crates/signin/Cargo.toml`. Tests use synthetic accounts, local browser callbacks and simulated provider token responses. They check both providers, the code verifier, exact redirect, malformed callbacks, expiration, per-provider offline consent, token rotation, concurrent access, mailbox isolation and redacted errors.
+- From the repository root, run `cargo test --locked --manifest-path crates/signin/Cargo.toml`. Tests use synthetic accounts, local browser callbacks and simulated provider token responses. For the desktop form, also run `cargo test --locked -- accounts::tests`. The suites check both providers, registration imports, saved account matching, English and Swedish layouts, the code verifier, exact redirect, malformed callbacks, expiration, per-provider offline consent, token rotation, concurrent access, mailbox isolation and redacted errors.
 - Live consent, provider approval and real mailbox access require a registered desktop application and a test mailbox. The offline checks exercise protocol behavior on this computer.
