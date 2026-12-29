@@ -13,6 +13,97 @@ fn text(ui: &mut Ui, epoch: u64, key: &str, value: &mut String) -> bool {
     .changed()
 }
 
+/// Replace only an incomplete final token. Never rewrite a completed mailbox,
+/// add a duplicate or let a stored display name become a delivery address.
+fn completed(value: &str, email: &str) -> Option<String> {
+    let (prefix, token) = value.rsplit_once(',').unwrap_or(("", value));
+    if mailwiz_delivery::validate_mailbox(email).is_err()
+        || email.contains([',', ';'])
+        || mailwiz_delivery::validate_mailbox(token.trim()).is_ok()
+        || prefix
+            .split(',')
+            .any(|s| s.trim().eq_ignore_ascii_case(email))
+    {
+        return None;
+    }
+    let next = if value.contains(',') {
+        format!("{prefix}, {email}")
+    } else {
+        email.to_owned()
+    };
+    (next.chars().count() <= Draft::RECIPIENT_LIMIT).then_some(next)
+}
+
+fn recipient(
+    ui: &mut Ui,
+    epoch: u64,
+    key: &str,
+    value: &mut String,
+    book: &people::Book,
+    sv: bool,
+) -> bool {
+    let label = ui.label(key);
+    let response = ui
+        .add(
+            wiz_ui::text_edit(ui, value)
+                .id_salt(("compose", epoch, key))
+                .desired_width(f32::INFINITY)
+                // Keep one extra character so an oversized paste cannot
+                // silently turn into a different, deliverable address.
+                .char_limit(Draft::RECIPIENT_LIMIT + 1),
+        )
+        .labelled_by(label.id);
+    let mut changed = response.changed();
+    let popup = egui::Popup::from_response(&response);
+    let id = egui::Popup::default_response_id(&response);
+    if value.chars().count() > Draft::RECIPIENT_LIMIT {
+        egui::Popup::close_id(ui.ctx(), id);
+        ui.label(t(
+            sv,
+            "Too long. Check the last address and use up to 2,048 characters.",
+            "För långt. Kontrollera sista adressen och använd högst 2 048 tecken.",
+        ));
+        return changed;
+    }
+    let active = changed || response.clicked() || response.gained_focus();
+    if !ui.is_enabled() || (!active && !egui::Popup::is_id_open(ui.ctx(), id)) {
+        return changed;
+    }
+    let term = value.rsplit(',').next().unwrap_or("").trim();
+    let candidates: Vec<_> = book
+        .matches(term)
+        .into_iter()
+        .filter_map(|c| completed(value, &c.email).map(|replacement| (c, replacement)))
+        .take(4)
+        .collect();
+    if candidates.is_empty() {
+        egui::Popup::close_id(ui.ctx(), id);
+        return changed;
+    }
+    popup
+        .open_memory(active.then_some(egui::SetOpenCommand::Bool(true)))
+        .show(|ui| {
+            ui.set_width((response.rect.width() - 24.).clamp(170., 465.));
+            ui.small(t(sv, "From People", "Från Kontakter"));
+            for (c, replacement) in candidates {
+                let name = if c.name.is_empty() {
+                    c.email.clone()
+                } else {
+                    format!("{}  ·  {}", c.name, c.email)
+                };
+                if ui
+                    .add(egui::Button::new(name).wrap().frame(false))
+                    .clicked()
+                {
+                    *value = replacement;
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
+    changed
+}
+
 fn send_label(sv: bool, delay: u8) -> String {
     if delay == 0 {
         t(sv, "Send now", "Skicka nu").to_owned()
@@ -247,19 +338,21 @@ impl Desk {
                 self.cc = !self.cc;
             }
         });
-        edit |= text(
+        edit |= recipient(
             ui,
             self.draft_epoch,
             t(
                 sv,
-                "To · separate addresses with commas",
-                "Till · separera adresser med komma",
+                "To · type a name or separate addresses with commas",
+                "Till · skriv ett namn eller separera adresser med komma",
             ),
             &mut d.to,
+            &self.p.book,
+            sv,
         );
         if self.cc || !d.cc.is_empty() || !d.bcc.is_empty() {
-            edit |= text(ui, self.draft_epoch, "Cc", &mut d.cc);
-            edit |= text(ui, self.draft_epoch, "Bcc", &mut d.bcc);
+            edit |= recipient(ui, self.draft_epoch, "Cc", &mut d.cc, &self.p.book, sv);
+            edit |= recipient(ui, self.draft_epoch, "Bcc", &mut d.bcc, &self.p.book, sv);
         }
         edit |= text(
             ui,
@@ -272,7 +365,7 @@ impl Desk {
             .add_sized(
                 [
                     ui.available_width(),
-                    (ui.ctx().content_rect().height() - 455.).clamp(150., 520.),
+                    (ui.ctx().content_rect().height() - 555.).clamp(150., 520.),
                 ],
                 TextEdit::multiline(&mut d.body)
                     .margin(Margin::same(12))
@@ -448,6 +541,75 @@ mod tests {
     use super::*;
     use mailwiz_delivery::OutgoingFile;
 
+    #[test]
+    fn choosing_a_saved_contact_by_pointer_replaces_only_the_search_term() {
+        let ctx = egui::Context::default();
+        let book = people::Book::demo();
+        let mut value = String::from("first@example.org, mir");
+        let mut frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(440., 300.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |root| {
+                    CentralPanel::default().show_inside(root, |ui| {
+                        recipient(ui, 0, "To", &mut value, &book, false);
+                    });
+                },
+            )
+        };
+        let locate = |out: egui::FullOutput, target: &str| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(txt) if txt.galley.text().contains(target) => {
+                        Some(txt.pos + txt.galley.size() / 2.)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {target}"))
+        };
+        for target in ["first@example.org", "mira@example.org"] {
+            frame(vec![]);
+            let pos = locate(frame(vec![]), target);
+            for pressed in [true, false] {
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+        }
+        assert_eq!(value, "first@example.org, mira@example.org");
+    }
+
+    #[test]
+    fn completion_preserves_committed_recipients_and_limits() {
+        let email = "mira@example.org";
+        assert_eq!(completed("mi", email).as_deref(), Some(email));
+        assert_eq!(
+            completed("a@example.org, mi", email).as_deref(),
+            Some("a@example.org, mira@example.org")
+        );
+        for v in [
+            "a@example.org",
+            "MIRA@example.org, mi",
+            "a@example.org, b@example.org",
+        ] {
+            assert!(completed(v, email).is_none());
+        }
+        assert!(completed("mi", "mira@example.org,b@example.org").is_none());
+        assert!(completed(&format!("{}, mi", "x".repeat(2040)), email).is_none());
+    }
     #[test]
     fn send_confirmation_names_the_configured_delay_in_both_languages() {
         assert_eq!(send_label(false, 0), "Send now");

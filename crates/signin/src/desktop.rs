@@ -1,4 +1,4 @@
-//! Read a Google Desktop app registration selected by the user. Nothing from
+//! Read a Google Desktop registration or Microsoft Entra manifest. Nothing from
 //! this file determines where the browser opens or where a token is exchanged.
 use crate::valid_id;
 use serde::Deserialize;
@@ -16,6 +16,57 @@ const INVALID: &str = "Choose a local Google Desktop app JSON file up to 64 KiB.
 pub fn read_google_desktop(path: &Path) -> Result<(String, Zeroizing<String>), String> {
     let file = open_local(path).ok_or(INVALID)?;
     read_bounded(file).ok_or_else(|| INVALID.into())
+}
+
+const INVALID_ENTRA: &str =
+    "Choose a Microsoft Entra desktop manifest with http://localhost, up to 64 KiB.";
+
+/// Read only the public application ID. Never derive an authorization server,
+/// redirect, mail host or requested permission from registration metadata.
+pub fn read_microsoft_desktop(path: &Path) -> Result<String, String> {
+    open_local(path)
+        .and_then(microsoft)
+        .ok_or_else(|| INVALID_ENTRA.into())
+}
+
+fn microsoft(reader: impl Read) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Manifest<'a> {
+        app_id: &'a str,
+        #[serde(borrow)]
+        public_client: Client<'a>,
+        sign_in_audience: Option<&'a str>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Client<'a> {
+        #[serde(borrow)]
+        redirect_uris: Vec<&'a str>,
+    }
+    let bytes = read_bytes(reader)?;
+    let document = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let registration: Manifest<'_> = serde_json::from_slice(document).ok()?;
+    // The configured authorization URL uses the common tenant. A single-tenant
+    // app would need a different authority, which the file cannot provide.
+    if !valid_id(true, registration.app_id)
+        || !matches!(
+            registration.sign_in_audience,
+            None | Some(
+                "AzureADMultipleOrgs"
+                    | "AzureADandPersonalMicrosoftAccount"
+                    | "PersonalMicrosoftAccount"
+            )
+        )
+        || !registration
+            .public_client
+            .redirect_uris
+            .iter()
+            .any(|url| matches!(*url, "http://localhost" | "http://localhost/"))
+    {
+        return None;
+    }
+    Some(registration.app_id.to_owned())
 }
 
 fn open_local(path: &Path) -> Option<File> {
@@ -100,7 +151,7 @@ fn local_name(name: &std::ffi::OsStr) -> bool {
         })
 }
 
-fn read_bounded(reader: impl Read) -> Option<(String, Zeroizing<String>)> {
+fn read_bytes(reader: impl Read) -> Option<Zeroizing<Vec<u8>>> {
     // Reserve the entire budget before reading to avoid moving the secret
     // through abandoned allocations. The extra byte detects growth after open.
     let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT + 1));
@@ -108,7 +159,12 @@ fn read_bounded(reader: impl Read) -> Option<(String, Zeroizing<String>)> {
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.len() > LIMIT || bytes.contains(&b'\\') {
+    (bytes.len() <= LIMIT).then_some(bytes)
+}
+
+fn read_bounded(reader: impl Read) -> Option<(String, Zeroizing<String>)> {
+    let bytes = read_bytes(reader)?;
+    if bytes.contains(&b'\\') {
         // Google's plain registration fields require no JSON escapes. Prevent
         // the decoder from copying escaped strings into a scratch allocation.
         return None;
@@ -180,6 +236,59 @@ fn certs() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const ENTRA: &str = r#"{"appId":"00000000-0000-4000-8000-000000000001","id":"other","signInAudience":"AzureADandPersonalMicrosoftAccount","publicClient":{"redirectUris":["http://localhost"]},"web":{"redirectUris":["https://example.invalid"]},"displayName":"Synthetic"}"#;
+
+    #[test]
+    fn entra_import_uses_only_the_desktop_client_id() {
+        let path = std::env::temp_dir().join(format!("mailwiz-entra-{}.json", std::process::id()));
+        let mut f = File::create_new(&path).unwrap();
+        std::io::Write::write_all(&mut f, ENTRA.as_bytes()).unwrap();
+        drop(f);
+        let id = read_microsoft_desktop(&path).unwrap();
+        assert_eq!(id, "00000000-0000-4000-8000-000000000001");
+        assert!(read_google_desktop(&path).is_err());
+        std::fs::write(&path, DESKTOP).unwrap();
+        assert_eq!(read_microsoft_desktop(&path).unwrap_err(), INVALID_ENTRA);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            microsoft(format!("\u{feff}{}", ENTRA.replace("localhost", "localhost/")).as_bytes()),
+            Some(id)
+        );
+    }
+
+    #[test]
+    fn entra_import_requires_an_unambiguous_compatible_public_registration() {
+        for damaged in [
+            ENTRA.replace("appId", "otherId"),
+            ENTRA.replace("publicClient", "otherClient"),
+            ENTRA.replace("4000-8000", "zzzz-0000"),
+            ENTRA.replace("http://localhost", "http://localhost.evil.invalid"),
+            ENTRA.replace("http://localhost", "http://localhost/callback"),
+            ENTRA.replace("http://localhost", "https://example.invalid"),
+            ENTRA.replace("AzureADandPersonalMicrosoftAccount", "AzureADMyOrg"),
+            ENTRA.replacen(
+                '{',
+                r#"{"appId":"00000000-0000-4000-8000-000000000002","#,
+                1,
+            ),
+            ENTRA.replacen(
+                '{',
+                r#"{"publicClient":{"redirectUris":["http://localhost"]},"#,
+                1,
+            ),
+            format!("{ENTRA}{{}}"),
+        ] {
+            assert!(microsoft(damaged.as_bytes()).is_none());
+        }
+        let mut body = ENTRA.as_bytes().to_vec();
+        body.resize(LIMIT, b' ');
+        assert!(microsoft(&body[..]).is_some());
+        body.extend([b' '; 3]);
+        let mut growing = body.as_slice();
+        assert!(microsoft(&mut growing).is_none());
+        assert_eq!(growing.len(), 2);
+    }
+
     const DESKTOP: &str = r#"{"installed":{
         "client_id":"synthetic.apps.googleusercontent.com",
         "client_secret":"synthetic-desktop-secret",

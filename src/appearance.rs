@@ -94,6 +94,14 @@ const BODY_WIDTH: std::ops::RangeInclusive<f32> = 320.0..=1100.0;
 const LIST_WIDTH: std::ops::RangeInclusive<f32> = 230.0..=510.0;
 const LINE_SPACING: std::ops::RangeInclusive<f32> = 0.0..=24.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Standard,
+    Focus,
+    Compact,
+    LargeText,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct StyleKey(Theme, Accent, Option<bool>);
 
@@ -159,6 +167,94 @@ impl Appearance {
         }
     }
 
+    // Derive the selection from the saved controls so old profiles and manual
+    // edits stay accurate without a second source of truth.
+    fn with_layout(&self, layout: Layout) -> Self {
+        let defaults = Self::default();
+        let focus = layout == Layout::Focus;
+        let large = layout == Layout::LargeText;
+        Self {
+            sidebar: !focus && defaults.sidebar,
+            reading_pane: !focus && defaults.reading_pane,
+            compact: layout == Layout::Compact,
+            avatars: defaults.avatars,
+            snippet: defaults.snippet,
+            list_width: defaults.list_width,
+            body_size: if large { 22. } else { defaults.body_size },
+            body_width: defaults.body_width,
+            line_spacing: if large { 14. } else { defaults.line_spacing },
+            ..self.clone()
+        }
+    }
+
+    fn layouts(&mut self, ui: &mut Ui) {
+        let sv = self.sv;
+        let t = |en, se| if sv { se } else { en };
+        let choices = [
+            (
+                Layout::Standard,
+                t("Standard", "Standard"),
+                t(
+                    "Folders, previews and a side-by-side reader when space allows.",
+                    "Mappar, förhandsvisningar och läsfönster när det finns plats.",
+                ),
+            ),
+            (
+                Layout::Focus,
+                t("Focus", "Fokus"),
+                t(
+                    "Read one message at a time. Choose Folders to see your mailboxes.",
+                    "Öppna ett meddelande i taget i hela fönstret. Byt mapp via Mappar.",
+                ),
+            ),
+            (
+                Layout::Compact,
+                t("Compact", "Kompakt"),
+                t(
+                    "Short rows with just the sender and subject.",
+                    "Korta rader med enbart avsändare och ämne.",
+                ),
+            ),
+            (
+                Layout::LargeText,
+                t("Large text", "Stor text"),
+                t(
+                    "Standard layout with 22 pt text and extra space between paragraphs.",
+                    "Standardlayout med 22 punkters text och större styckeavstånd.",
+                ),
+            ),
+        ];
+        let mut selected = choices
+            .iter()
+            .find(|(layout, ..)| self.with_layout(*layout) == *self)
+            .map(|row| row.0);
+        ui.horizontal_wrapped(|ui| {
+            for (layout, name, explanation) in choices {
+                if wiz_ui::radio_value(ui, &mut selected, Some(layout), name)
+                    .on_hover_text(explanation)
+                    .changed()
+                {
+                    *self = self.with_layout(layout);
+                }
+            }
+        });
+        let caption = choices.iter().find(|row| Some(row.0) == selected).map_or(
+            t(
+                "Custom layout · Adjust Inbox, Reading or Advanced.",
+                "Egen layout · Anpassa Inkorg, Läsning eller Avancerat.",
+            ),
+            |row| row.2,
+        );
+        ui.add(
+            egui::Label::new(
+                RichText::new(caption)
+                    .small()
+                    .color(wiz_ui::palette(ui.ctx()).muted),
+            )
+            .wrap(),
+        );
+    }
+
     pub fn show(&mut self, ui: &mut Ui) {
         let sv = self.sv;
         let t = |en, se| if sv { se } else { en };
@@ -167,9 +263,32 @@ impl Appearance {
                 id: "appearance",
                 title: t("Appearance", "Utseende"),
                 keywords: &[
-                    "theme", "color", "colour", "light", "dark", "contrast", "accent", "Wiz",
-                    "language", "English", "Swedish", "tema", "färg", "kontrast", "språk",
-                    "svenska", "reset", "standard",
+                    "theme",
+                    "color",
+                    "colour",
+                    "light",
+                    "dark",
+                    "contrast",
+                    "accent",
+                    "Wiz",
+                    "language",
+                    "English",
+                    "Swedish",
+                    "tema",
+                    "färg",
+                    "kontrast",
+                    "språk",
+                    "svenska",
+                    "reset",
+                    "standard",
+                    "preset",
+                    "focus",
+                    "compact",
+                    "large text",
+                    "förval",
+                    "fokus",
+                    "kompakt",
+                    "stor text",
                 ],
             },
             SettingsPage {
@@ -313,6 +432,9 @@ impl Appearance {
                         wiz_ui::radio_value(ui, &mut self.sv, true, "Svenska");
                     });
                 });
+                settings_card(ui, t("Layout presets", "Förvalda layouter"), None, |ui| {
+                    self.layouts(ui);
+                });
                 if ui
                     .add(Button::quiet(
                         Icon::Refresh,
@@ -440,6 +562,51 @@ mod tests {
     }
 
     #[test]
+    fn layout_choices_keep_colours_language_filters_and_frames() {
+        let custom = Appearance {
+            sv: true,
+            compact: true,
+            snippet: false,
+            avatars: false,
+            sidebar: false,
+            reading_pane: false,
+            unread_only: true,
+            body_size: 26.,
+            line_spacing: 5.,
+            body_width: 410.,
+            list_width: 475.,
+            theme: Theme::HighContrast,
+            accent: Accent::Mint,
+            follow_borders: false,
+            borders: false,
+        };
+        let standard = Appearance {
+            sv: true,
+            unread_only: true,
+            theme: Theme::HighContrast,
+            accent: Accent::Mint,
+            follow_borders: false,
+            borders: false,
+            ..Default::default()
+        };
+        assert_eq!(custom.with_layout(Layout::Standard), standard);
+        for layout in [
+            Layout::Standard,
+            Layout::Focus,
+            Layout::Compact,
+            Layout::LargeText,
+        ] {
+            let mut selected = custom.with_layout(layout);
+            assert_eq!(selected.with_layout(Layout::Standard), standard);
+            assert_eq!(selected.with_layout(layout), selected);
+            selected.normalize();
+            assert_eq!(selected, custom.with_layout(layout));
+            let saved = serde_json::to_string(&selected).unwrap();
+            assert_eq!(selected, serde_json::from_str(&saved).unwrap());
+        }
+    }
+
+    #[test]
     fn reject_invalid_dimensions_and_preserve_fractional_sizes() {
         let mut prefs = Appearance {
             body_size: f32::NAN,
@@ -529,6 +696,12 @@ mod tests {
                 );
             }
         };
+        click(&mut prefs, "Focus");
+        assert!(!prefs.reading_pane && !prefs.sidebar);
+        click(&mut prefs, "Compact");
+        assert!(prefs.compact && prefs.reading_pane && prefs.sidebar);
+        click(&mut prefs, "Standard");
+        assert!(!prefs.compact);
         click(&mut prefs, "Mint");
         assert_eq!(prefs.accent, Accent::Mint);
         let key = |prefs: &mut Appearance, key| {
@@ -551,6 +724,10 @@ mod tests {
         click(&mut prefs, "Appearance");
         click(&mut prefs, "Svenska");
         assert!(prefs.sv);
+        click(&mut prefs, "Stor text");
+        assert_eq!(prefs.body_size, 22.);
+        assert_eq!(prefs.line_spacing, 14.);
+        assert!(prefs.sv && prefs.accent == Accent::Mint);
         click(&mut prefs, "Återställ utseendet");
         assert_eq!(
             prefs,
@@ -624,6 +801,35 @@ mod tests {
                     ..Default::default()
                 };
                 prefs.apply(&context);
+                for layout in [
+                    Layout::Standard,
+                    Layout::Compact,
+                    Layout::Focus,
+                    Layout::LargeText,
+                ] {
+                    let mut sample = prefs.with_layout(layout);
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 840.),
+                        )),
+                        ..Default::default()
+                    };
+                    let output = context.run_ui(input, |ui| {
+                        sample.page(ui, "appearance");
+                        assert!(
+                            ui.min_rect().width() <= width + 1.,
+                            "{width} {layout:?} {sv}"
+                        );
+                    });
+                    let name = if sv { "Stor text" } else { "Large text" };
+                    assert!(
+                        output.shapes.iter().any(|s| {
+                            matches!(&s.shape, egui::Shape::Text(txt) if txt.galley.text() == name)
+                        }),
+                        "{width} {layout:?} {name}"
+                    );
+                }
                 for page in ["appearance", "inbox", "reading", "advanced"] {
                     let input = egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(

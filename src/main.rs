@@ -6,6 +6,7 @@ mod captures;
 mod demo;
 mod forms;
 mod jobs;
+mod people;
 mod read;
 mod refresh;
 mod sandbox;
@@ -31,6 +32,7 @@ enum View {
     #[default]
     Inbox,
     Calendar,
+    People,
     Compose,
     Accounts,
     Appearance,
@@ -90,6 +92,7 @@ struct Desk {
     folder: Folder,
     account: Option<String>,
     login: Login,
+    people: people::People,
     sessions: HashMap<String, Session>,
     pending_send: Option<submission::PendingSend>,
     query: String,
@@ -155,6 +158,7 @@ impl Desk {
             folder: Folder::Inbox,
             account: None,
             login: Login::default(),
+            people: Default::default(),
             sessions: Default::default(),
             pending_send: None,
             query: String::new(),
@@ -195,6 +199,9 @@ impl Desk {
     }
     fn go(&mut self, v: View) {
         self.cancel_send();
+        if v != View::People {
+            self.people.leave();
+        }
         if v != View::Calendar {
             self.p.agenda.cancel_review();
         }
@@ -208,6 +215,36 @@ impl Desk {
             self.p.draft.from = self.account.clone().unwrap_or_default()
         }
     }
+    fn write_to_contact(&mut self, email: String) {
+        let sv = self.p.appearance.sv;
+        // Never redirect an existing draft, even one whose To field is empty.
+        if self.p.submission != Submission::Editing || !self.p.draft.empty() || self.job.is_some() {
+            self.go(View::Compose);
+            self.notice = t(
+                sv,
+                "Finish the current draft or add this person in To.",
+                "Slutför utkastet eller lägg till kontakten i Till.",
+            )
+            .into();
+            return;
+        }
+        if mailwiz_delivery::validate_mailbox(&email).is_err()
+            || !self.p.book.matches(&email).iter().any(|c| c.email == email)
+        {
+            self.notice = t(
+                sv,
+                "Select a saved email address.",
+                "Välj en sparad e-postadress.",
+            )
+            .into();
+            return;
+        }
+        self.go(View::Compose);
+        self.p.draft.to = email;
+        self.notice.clear();
+        self.dirty();
+    }
+
     fn folder(&mut self, f: Folder) {
         self.go(View::Inbox);
         self.folder = f;
@@ -416,7 +453,7 @@ impl Desk {
                 self.choose(ui.ctx())
             } else if pressed(Key::N) {
                 self.go(View::Compose)
-            } else if pressed(Key::F) {
+            } else if pressed(Key::F) && self.view != View::People {
                 self.go(View::Inbox);
                 self.focus_search = true
             } else if pressed(Key::R)
@@ -428,11 +465,17 @@ impl Desk {
                 self.go(View::Inbox)
             } else if pressed(Key::Num2) {
                 self.go(View::Calendar)
+            } else if pressed(Key::Num3) {
+                self.go(View::People)
             }
         }
-        if ui.input(|i| i.key_pressed(Key::Escape))
+        if !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.key_pressed(Key::Escape))
             && !(self.view == View::Appearance && ui.ctx().egui_wants_keyboard_input())
         {
+            if self.view == View::People && self.people.escape() {
+                return;
+            }
             if self.confirm != Confirm::None {
                 self.confirm = Confirm::None
             } else if self.search_body {
@@ -448,6 +491,7 @@ impl Desk {
 impl eframe::App for Desk {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.p.appearance.apply(ui.ctx());
+        let before = self.view;
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
         if self.pending_send.is_some() {
@@ -470,6 +514,15 @@ impl eframe::App for Desk {
         match self.view {
             View::Inbox => self.inbox(ui),
             View::Calendar => self.calendar(ui),
+            View::People => {
+                let (changed, write) = self.people.show(ui, &mut self.p.book, self.p.appearance.sv);
+                if changed {
+                    self.dirty();
+                }
+                if let Some(email) = write {
+                    self.write_to_contact(email);
+                }
+            }
             View::Compose if self.pending_send.is_some() => self.undo_panel(ui),
             View::Compose => self.compose(ui),
             View::Accounts => self.accounts(ui),
@@ -483,6 +536,9 @@ impl eframe::App for Desk {
                     }
                 });
             }
+        }
+        if before == View::Compose && (self.view != before || self.pending_send.is_some()) {
+            egui::Popup::close_all(&ctx);
         }
         #[cfg(debug_assertions)]
         if self.demo {
@@ -515,6 +571,14 @@ impl eframe::App for Desk {
 }
 fn self_check() -> anyhow::Result<()> {
     let p = demo::load();
+    p.book.validate()?;
+    anyhow::ensure!(
+        p.book
+            .matches("mira")
+            .iter()
+            .any(|c| c.email == "mira@example.org"),
+        "Contacts fixture failed"
+    );
     anyhow::ensure!(p.mail.len() == 8, "Reader fixtures failed");
     anyhow::ensure!(
         p.mail[0].reply_address() == "mira@example.org",
@@ -557,7 +621,9 @@ fn main() {
         return;
     }
     let demo = flag("--demo") || std::env::var("MAILWIZ_DEMO").as_deref() == Ok("1");
-    let view = if flag("--calendar") {
+    let view = if flag("--people") {
+        View::People
+    } else if flag("--calendar") {
         View::Calendar
     } else if flag("--settings") {
         View::Appearance
@@ -660,6 +726,26 @@ mod tests {
             assert!(desk.p.draft.to.is_empty());
             desk.reset_draft();
         }
+    }
+    #[test]
+    fn contact_write_only_targets_empty_drafts_and_saved_addresses() {
+        let mut d = Desk::new(&egui::Context::default(), true, View::People);
+        d.write_to_contact("unknown@example.invalid".into());
+        assert!(d.p.draft.empty());
+        d.write_to_contact("mira@example.org".into());
+        assert!(d.view == View::Compose && d.confirm == Confirm::None && d.job.is_none());
+        assert_eq!(d.p.draft.to, "mira@example.org");
+        d.p.draft.to.clear();
+        d.p.draft.bcc = "hidden@example.invalid".into();
+        d.go(View::People);
+        d.write_to_contact("mira@example.org".into());
+        assert!(d.p.draft.to.is_empty());
+        assert_eq!(d.p.draft.bcc, "hidden@example.invalid");
+        d.reset_draft();
+        d.p.submission = Submission::CheckDelivery;
+        d.write_to_contact("mira@example.org".into());
+        assert!(d.p.draft.empty());
+        assert_eq!(d.p.submission, Submission::CheckDelivery);
     }
     #[test]
     fn selfcheck() {

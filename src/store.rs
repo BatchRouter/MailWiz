@@ -151,6 +151,7 @@ impl Item {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub book: crate::people::Book,
     pub undo_seconds: u8,
     pub appearance: Appearance,
     pub agenda: Agenda,
@@ -166,6 +167,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            book: Default::default(),
             undo_seconds: 10,
             appearance: Appearance::default(),
             agenda: Agenda::default(),
@@ -304,6 +306,7 @@ impl Profile {
         if !matches!(p.undo_seconds, 0 | 5 | 10 | 20 | 30) {
             p.undo_seconds = 10;
         }
+        p.book.validate()?;
         p.appearance.normalize();
         p.mail.iter_mut().for_each(Item::prepare);
         Ok(p)
@@ -669,6 +672,7 @@ mod tests {
             .insert(WORK.into(), "stale.apps.googleusercontent.com".into());
         p.client_ids
             .insert("orphan".into(), "stale.apps.googleusercontent.com".into());
+        p.book = crate::people::Book::demo();
         p.signature = "Synthetic signature".into();
         p.saved = vec!["from:åsa is:starred".into()];
         p.draft = Draft {
@@ -703,6 +707,7 @@ mod tests {
         p.appearance.normalize();
         assert_eq!(restored.appearance, p.appearance);
         assert!(restored.draft == p.draft);
+        assert_eq!(restored.book.matches("mira")[0].email, "mira@example.org");
         assert_eq!(restored.accounts[0].email, WORK);
         assert_eq!(restored.accounts[0].imap_host, "imap.example.invalid");
         assert_eq!(restored.client_ids.len(), 1);

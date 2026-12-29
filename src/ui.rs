@@ -139,7 +139,7 @@ impl Desk {
         let mark = self.mark.clone();
         let sv = self.p.appearance.sv;
         let compact = root.available_width() < 960.;
-        let small = root.available_width() < 740.;
+        let small = root.available_width() < 860.;
         wiz_ui::Header::for_app("MailWiz", Some(&mark))
             .window()
             .show_inside(root, |bar| {
@@ -154,15 +154,24 @@ impl Desk {
                         Icon::Calendar,
                         t(sv, "Calendar", "Kalender"),
                     );
+                    let mut contacts = Button::tab(
+                        self.view == View::People,
+                        Icon::Index,
+                        t(sv, "People", "Kontakter"),
+                    );
                     if small {
                         mail = mail.icon_only();
-                        cal = cal.icon_only()
+                        cal = cal.icon_only();
+                        contacts = contacts.icon_only();
                     }
                     if ui.add(mail).clicked() {
                         self.go(View::Inbox)
                     }
                     if ui.add(cal).clicked() {
                         self.go(View::Calendar)
+                    }
+                    if ui.add(contacts).clicked() {
+                        self.go(View::People)
                     }
                 });
                 bar.trailing(|ui| {
