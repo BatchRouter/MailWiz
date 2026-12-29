@@ -298,9 +298,16 @@ impl Desk {
                             .size(13.)
                             .color(p.muted),
                     );
-                    for (name, value) in [("Cc", &item.cc), ("Bcc", &item.bcc)] {
+                    if let Some(reply) = &d.reply_to {
+                        let description = if reply.is_empty() {
+                            t(sv, "Check the reply address manually", "Kontrollera svarsadressen manuellt")
+                        } else { reply.as_str() };
+                        ui.add(egui::Label::new(format!("Reply-To: {description}")).wrap().selectable(true));
+                    }
+                    let cc=if item.sent { &item.cc } else { &d.cc };
+                    for (name, value) in [("Cc", cc), ("Bcc", &item.bcc)] {
                         if !value.is_empty() {
-                            ui.label(format!("{name}: {value}"));
+                            ui.add(egui::Label::new(format!("{name}: {value}")).wrap().selectable(true));
                         }
                     }
                     if !item.tag.is_empty() {

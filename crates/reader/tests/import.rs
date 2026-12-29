@@ -32,6 +32,63 @@ fn legacy_headers_and_body_keep_the_actual_sender_and_encoding() {
 }
 
 #[test]
+fn display_fields_are_separate_from_single_reply_candidates() {
+    let msg = one(b"From: \"Doe, Jane\" <jane@example.test>\r\n\
+        Reply-To: Help Desk\r\n\t<support+case@example.test>\r\n\
+        Cc: Tim <tim@example.test>, sam@example.test\r\n\r\nHello");
+    assert_eq!(msg["from_addr"], "jane@example.test");
+    assert_eq!(msg["reply_to"], "support+case@example.test");
+    assert_eq!(msg["cc"], "Tim <tim@example.test>, sam@example.test");
+
+    let absent = one(b"From: jane@example.test\n\nHi");
+    assert!(absent["reply_to"].is_null());
+    assert_eq!(absent["from_addr"], "jane@example.test");
+    assert_eq!(one(b"Subject: hi\n\nHello")["from_addr"], "");
+    let list = (0..35)
+        .map(|i| format!("cc{i}@example.test"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let msg = one(format!("Cc: {list}\n\nHi").as_bytes());
+    assert_eq!(msg["cc"].as_str().unwrap().split(", ").count(), 32);
+}
+
+#[test]
+fn ambiguous_or_changed_headers_require_manual_address_entry() {
+    let overlong = format!("{}@example.test", "x".repeat(321));
+    for name in ["From", "Reply-To"] {
+        let key = if name == "From" {
+            "from_addr"
+        } else {
+            "reply_to"
+        };
+        for value in [
+            "",
+            "unknown",
+            "a..b@example.test",
+            "a@bad-.example",
+            "a@b@example.test",
+            "a@example..test",
+            "a@example.test, broken",
+            "team: jane@example.test;",
+            "a@example.test, b@example.test",
+            "a@example.test,",
+            "a@example.test <b@example.test>",
+            "A <a@example.test> more",
+            "A <a@example.test> <b@example.test>",
+            "ab\u{200b}c@example.test",
+            "ab\u{202e}c@example.test",
+            "ab\u{2060}c@example.test",
+            &overlong,
+            &format!("jane@example.test\r\n{name}: jane@example.test"),
+        ] {
+            let raw = format!("Subject: Hello\r\n{name}: {value}\r\n\r\nMessage");
+            let msg = one(raw.as_bytes());
+            assert_eq!(msg[key], "", "unexpected candidate for {name} {value:?}");
+        }
+    }
+}
+
+#[test]
 fn html_is_inert_readable_text_with_both_label_and_true_target() {
     let msg = one(br#"Subject: Safety
 Content-Type: text/html; charset=UTF-8

@@ -33,13 +33,25 @@ The guest exports memory and two functions. Call allocate(len) once, write the r
 ~~~json
 [{
   "subject":"Meeting", "from":"Ada <ada@example.test>", "to":"team@example.test",
+  "from_addr":"ada@example.test", "reply_to":null, "cc":"Jo <jo@example.test>",
   "date":"1997-11-21T09:55:06-06:00", "body":"Please review.", "html":false,
   "attachments":[{"name":"report.pdf","mime":"application/pdf","size":615}],
   "calendar":"", "id":"a@example.test"
 }]
 ~~~
 
-The html flag means the preview came from HTML. Both paths yield plain text. The calendar field contains decoded iCalendar text or an empty string. Dates are RFC 3339 when parseable. Missing fields are empty. The instance must be discarded after copying the response. The native rlib is available for tests only.
+The html flag means the preview came from HTML. Both paths yield plain text. The calendar field contains decoded iCalendar text or an empty string. Dates are RFC 3339 when parseable. The instance must be discarded after copying the response. The native rlib is available for tests only.
+
+The display fields `from`, `to` and `cc` each show up to 32 mailboxes. Display text may be cleaned or shortened. Use the separate reply fields when preparing a draft. The guest accepts a single bare ASCII mailbox or one enclosed in angle brackets when the parsed address matches its original bytes exactly. The host must validate the candidate and let the user review it. All addresses remain unverified.
+
+| Guest output | Meaning for Reply |
+| --- | --- |
+| `reply_to` contains a mailbox | Propose that mailbox. |
+| `reply_to` is `null` | The header is absent. Check `from_addr`. |
+| `reply_to` is an empty string | The header was present but unsuitable. Leave the recipient blank for manual entry. |
+| `from_addr` is an empty string | The sender field was absent or unsuitable for automatic use. |
+
+Duplicate fields, multiple mailboxes, groups, malformed syntax, invisible characters in addresses and addresses over 254 bytes require manual review. Unusual syntax such as comments or quoted local parts may also require manual entry. Review these cases with the synthetic fixtures in [import.rs](../crates/reader/tests/import.rs) and [abi.mjs](../crates/reader/tests/abi.mjs).
 
 | Boundary | Limit |
 | --- | ---: |

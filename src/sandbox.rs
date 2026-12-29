@@ -20,6 +20,12 @@ pub struct Letter {
     pub attachments: Vec<Attachment>,
     pub calendar: String,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_addr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cc: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Attachment {

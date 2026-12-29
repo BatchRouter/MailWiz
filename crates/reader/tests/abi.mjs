@@ -42,7 +42,15 @@ function run(raw) {
 }
 
 const [msg] = run("From: Dev <dev@example.test>\r\nSubject: Wash\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<h2>Check</h2><script>hidden</script><img src='http://localhost:81/tracker'><a href='https://actual.example.test'>label</a>");
-assert.deepEqual(msg, {from:"Dev <dev@example.test>", subject:"Wash", body:"Check\nlabel [https://actual.example.test]", html:true, attachments:[], id:"", date:"", to:"", calendar:""});
+assert.deepEqual(msg, {from:"Dev <dev@example.test>", from_addr:"dev@example.test", reply_to:null, cc:"", subject:"Wash", body:"Check\nlabel [https://actual.example.test]", html:true, attachments:[], id:"", date:"", to:"", calendar:""});
+const [reply] = run("From: \"A, B\" <a@example.test>\nReply-To: Team <team@example.test>\nCc: c@example.test\n\nHello");
+assert.equal(reply.from_addr, "a@example.test");
+assert.equal(reply.reply_to, "team@example.test");
+assert.equal(reply.cc, "c@example.test");
+for (const value of ["", "a@example.test,b@example.test", "a@example.test\nREPLY-TO: b@example.test", "a\u202eb@example.test"]) {
+  const [ambiguous] = run("From: a@example.test\nReply-To: " + value + "\n\nHello");
+  assert.equal(ambiguous.reply_to, "");
+}
 const [hidden] = run("Subject: Hidden\nContent-Type: text/html\n\n<div hidden/>bait</div><script/>unwanted()</script><p>Visible</p>");
 assert.equal(hidden.body, "Visible");
 assert.equal(typeof run("nonsense"), "string");

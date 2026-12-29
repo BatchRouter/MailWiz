@@ -1,7 +1,9 @@
 //! Session credentials stay separate from saved addresses and server settings.
 use crate::*;
 use eframe::egui;
+use mailwiz_signin::Session;
 use wiz_ui::settings::settings_card;
+#[cfg(test)]
 use zeroize::Zeroizing;
 
 pub(super) const GOOGLE: usize = 1;
@@ -142,6 +144,7 @@ impl Login {
     }
 
     fn clear_credentials(&mut self) {
+        self.renew = false;
         self.secret = Secret::default();
         self.client_secret = Secret::default();
     }
@@ -443,7 +446,29 @@ impl Login {
         }
         if self.provider == MICROSOFT || self.provider == GOOGLE && self.browser {
             self.registration_fields(ui, sv, demo, saved, notice);
-            ui.small(tr("Choose this address in your browser. The session ends when the token expires or MailWiz closes.","Välj den här adressen i webbläsaren. Sessionen avslutas när token går ut eller MailWiz stängs."));
+            ui.small(tr(
+                "Choose this email address in your browser.",
+                "Välj den här e-postadressen i webbläsaren.",
+            ));
+            wiz_ui::checkbox(
+                ui,
+                &mut self.renew,
+                tr(
+                    "Stay signed in while MailWiz is open",
+                    "Förbli inloggad medan MailWiz är öppet",
+                ),
+            );
+            ui.small(if self.renew {
+                tr(
+                    "Allows offline access to renew sign-in during mail checks and sends. Renewal stays in memory until sign-out or exit.",
+                    "Tillåter offlineåtkomst för förnyelse när du hämtar eller skickar e-post. Uppgifterna finns i minnet tills du loggar ut eller stänger appen.",
+                )
+            } else {
+                tr(
+                    "Reconnect when access expires. Closing MailWiz signs you out.",
+                    "Anslut igen när åtkomsten upphör. Du loggas ut när MailWiz stängs.",
+                )
+            });
         } else {
             if self.provider == GOOGLE {
                 ui.label(tr(
@@ -511,6 +536,7 @@ impl Desk {
             }
         };
         let microsoft = self.login.provider == MICROSOFT;
+        let renew = std::mem::take(&mut self.login.renew);
         let client_id = if account.oauth && !mailwiz_signin::configured(microsoft) {
             self.login.client_id.trim().to_owned()
         } else {
@@ -526,16 +552,11 @@ impl Desk {
             t(self.p.appearance.sv, "Connecting…", "Ansluter…")
         };
         self.notice.clear();
-        self.job = Some(Job::start(ctx, name, move || {
+        self.job = Some(Job::sign_in(ctx, name, move || {
             let secret = if account.oauth {
-                Zeroizing::new(mailwiz_signin::authorize(
-                    microsoft,
-                    &account.email,
-                    &client_id,
-                    &google_secret,
-                )?)
+                Session::authorize(microsoft, &account.email, &client_id, &google_secret, renew)?
             } else {
-                password
+                Session::password(password)
             };
             jobs::connect(account, secret, client_id)
         }));
@@ -1038,6 +1059,23 @@ mod tests {
                 assert_eq!(form.provider, 0);
                 assert!(form.secret.is_empty() && form.client_secret.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn renewal_is_opt_in_for_each_mailbox_and_provider() {
+        for provider in [GOOGLE, MICROSOFT] {
+            let mut form = setup(provider);
+            assert!(!form.renew);
+            form.renew = true;
+            form.account.email = "other@example.invalid".into();
+            form.address_changed(0);
+            assert!(!form.renew);
+            form.renew = true;
+            form.choose(CUSTOM);
+            assert!(!form.renew);
+            let saved = preset(provider, "saved@example.invalid", true);
+            assert!(!Login::reconnect(&saved).renew);
         }
     }
 

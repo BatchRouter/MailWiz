@@ -122,6 +122,18 @@ impl Folder {
         }
     }
 }
+fn list_target(rows: &[usize], current: Option<usize>, key: Key) -> Option<usize> {
+    let last = rows.len().checked_sub(1)?;
+    let position = current.and_then(|id| rows.iter().position(|&i| i == id));
+    match key {
+        Key::Home => Some(0),
+        Key::End => Some(last),
+        Key::ArrowUp => Some(position.map_or(last, |p| p.saturating_sub(1))),
+        Key::ArrowDown => Some(position.map_or(0, |p| (p + 1).min(last))),
+        _ => None,
+    }
+}
+
 impl Desk {
     pub(super) fn header(&mut self, root: &mut Ui) {
         let mark = self.mark.clone();
@@ -572,16 +584,47 @@ impl Desk {
                 } else {
                     62.
                 };
-                ScrollArea::vertical()
+                let mut scroll = ScrollArea::vertical()
                     .id_salt("threads")
-                    .auto_shrink([false, false])
-                    .show_rows(ui, h, rows.len(), |ui, range| {
-                        for &i in &rows[range] {
-                            if self.row(ui, i, h) {
-                                self.select(i)
-                            }
-                        }
+                    .auto_shrink([false, false]);
+                // Do not steal navigation keys from inputs, popups or focused widgets.
+                if self.view == View::Inbox
+                    && self.confirm == Confirm::None
+                    && !ui.ctx().egui_wants_keyboard_input()
+                    && !egui::Popup::is_any_open(ui.ctx())
+                {
+                    let key = ui.input_mut(|input| {
+                        [
+                            Key::ArrowUp,
+                            Key::ArrowDown,
+                            Key::Home,
+                            Key::End,
+                            Key::Enter,
+                        ]
+                        .into_iter()
+                        .find(|&key| input.consume_key(egui::Modifiers::NONE, key))
                     });
+                    if key == Some(Key::Enter)
+                        && let Some(i) = self.selected
+                        && rows.contains(&i)
+                    {
+                        self.select(i);
+                    } else if let Some(pos) = key.and_then(|k| list_target(&rows, self.selected, k))
+                    {
+                        self.reset_selection(&rows[pos..]);
+                        let pitch = h + ui.spacing().item_spacing.y;
+                        let center = pos as f32 * pitch + h * 0.5;
+                        scroll = scroll
+                            .vertical_scroll_offset((center - ui.available_height() / 2.).max(0.));
+                    }
+                }
+                scroll.show_rows(ui, h, rows.len(), |ui, range| {
+                    for &i in &rows[range] {
+                        if self.row(ui, i, h) {
+                            self.select(i)
+                        }
+                    }
+                });
             });
         }
         if split || !list {
@@ -871,13 +914,30 @@ impl Desk {
                 .join(" ");
             draw(40., 10., 12.5, 400., p.muted, &preview)
         }
-        res.clicked()
+        if res.clicked() {
+            res.surrender_focus();
+            true
+        } else {
+            false
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_keys_follow_filtered_order_and_stop_at_edges() {
+        let rows = [81, 3, 44];
+        assert_eq!(list_target(&rows, Some(3), Key::Home), Some(0));
+        assert_eq!(list_target(&rows, Some(3), Key::End), Some(2));
+        assert_eq!(list_target(&rows, Some(81), Key::ArrowUp), Some(0));
+        assert_eq!(list_target(&rows, Some(81), Key::ArrowDown), Some(1));
+        assert_eq!(list_target(&rows, Some(44), Key::ArrowDown), Some(2));
+        assert_eq!(list_target(&rows, Some(5), Key::ArrowUp), Some(2));
+        assert_eq!(list_target(&[], None, Key::End), None);
+    }
 
     #[test]
     fn date_order_uses_instants_across_accounts_and_keeps_undated_mail_last() {

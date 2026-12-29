@@ -18,6 +18,8 @@ In wider windows, press Ctrl+F (Command+F on Mac) and search for a page or optio
 
 Use **Folders** when the sidebar is hidden. **All accounts** returns from an individual account or **On this device** to the combined inbox. The Open button in the header is available in both compact and wide windows.
 
+When no control has keyboard focus, use **Up** and **Down** to move through the message list or **Home** and **End** to jump to either end. Selection follows your current filter and sort order. Press **Enter** to open the selection and mark it read. In a narrow window, press **Esc** to return to the list.
+
 The filter icon next to **Check inbox** opens **Unread only**, **With attachments** and **Oldest first**. Type a search or apply a filter to see the match count. **Clear filters** clears the search and attachment filter, turns off the saved unread preference and restores newest first. The current folder and account stay selected. Opening an unread message marks it read and keeps it available in the reader while the unread list updates. Use Back in a narrow window to return to the list.
 
 Messages appear newest first across accounts and imported files. Choose **Oldest first** to reverse the date order while keeping the open message selected. MailWiz compares timestamps across time zones. Messages with equal timestamps keep their mailbox order. Missing or invalid dates appear last in either direction.

@@ -9,8 +9,17 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
         .data(|v| v.get_temp::<(usize, u32)>(id))
         .unwrap_or_default();
     let names = [
-        "inbox", "settings", "calendar", "compose", "accounts", "gmail", "outlook", "review",
+        "inbox",
+        "settings",
+        "calendar",
+        "compose",
+        "accounts",
+        "gmail",
+        "outlook",
+        "review",
         "compact",
+        "undo",
+        "compact-compose",
     ];
     if scene >= names.len() {
         return;
@@ -36,7 +45,17 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
         match scene {
             1 => app.go(View::Appearance),
             2 => app.go(View::Calendar),
-            3 => app.go(View::Compose),
+            3 => {
+                app.go(View::Compose);
+                app.p.draft=Draft {
+                    from: "alex@example.org".into(),
+                    to:"mira@example.org".into(),
+                    subject:"Weekend on the coast".into(),
+                    body:"Hi Mira,\n\nCoffee and camera are packed. I’ve attached the ferry timetable. See you at nine!\n\nAlex".into(),
+                    files:vec![mailwiz_delivery::OutgoingFile::from_bytes("Ferry timetable.txt",b"Saturday 09:30".to_vec()).unwrap()],
+                    ..Default::default()
+                };
+            }
             4 => app.go(View::Accounts),
             5 => {
                 app.login.account.email = "sample@example.invalid".into();
@@ -53,6 +72,14 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
             8 => {
                 app.go(View::Inbox);
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(685., 515.)))
+            }
+            9 => {
+                app.go(View::Compose);
+                app.pending_send = Some(submission::PendingSend::sample(app));
+            }
+            10 => {
+                app.go(View::Compose);
+                app.notice.clear();
             }
             _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
