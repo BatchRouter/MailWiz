@@ -28,4 +28,4 @@ Select a row or its pencil button. Choose **Save** to keep changes. To delete th
 
 MailWiz adds people only when you save them. Search runs locally. Contacts stay in MailWiz, separate from Google, Microsoft and your system address book. Forgetting a mailbox leaves your saved contacts available. Remove individual contacts in People.
 
-The Windows mailbox profile also protects saved contacts with DPAPI for the signed-in user. On Linux and macOS, in demo mode and in temporary profiles, contacts last for the current session. See [the user guide](guide.md) for mailbox storage and recovery details.
+The Windows mailbox profile also protects saved contacts with DPAPI for the signed-in user. Linux and macOS save contacts in an unlocked [encrypted profile](storage.md). In demo mode and temporary sessions, contacts last for the current session. See [the user guide](guide.md) for mailbox storage and recovery details.

@@ -138,7 +138,7 @@ impl Login {
         }
     }
 
-    fn in_progress(&self) -> bool {
+    pub(super) fn in_progress(&self) -> bool {
         self.provider != 0 || !self.account.email.is_empty()
     }
 
@@ -828,6 +828,7 @@ impl Desk {
         // Stop local access even when Windows cannot delete a vault entry.
         // Leave the reference visible for cleanup and keep the error notice.
         self.sessions.remove(&a.email);
+        self.sync_state.forget(&a.email);
         self.login.clear_for(&a.email);
         self.confirm = Confirm::None;
         self.remove_access(index)
@@ -851,6 +852,7 @@ impl Desk {
         }
         let removed = self.p.accounts.remove(index);
         self.p.client_ids.remove(&removed.email);
+        self.p.signature_by_sender.remove(&removed.email);
         if self.account.as_ref() == Some(&removed.email) {
             self.account = None
         }

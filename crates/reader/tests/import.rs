@@ -12,6 +12,110 @@ fn one(raw: &[u8]) -> Value {
 }
 
 #[test]
+fn conversation_hints_are_validated_and_bounded() {
+    let history = (0..35)
+        .map(|i| format!("<id-{i}@example.test>"))
+        .collect::<Vec<_>>()
+        .join("\r\n ");
+    let raw = format!(
+        "Subject: Thread\r\nReferences: {history}\r\nIn-Reply-To: <id-34@example.test>\r\n\r\nHi"
+    );
+    let msg = one(raw.as_bytes());
+    assert_eq!(msg["references"].as_array().unwrap().len(), 32);
+    assert_eq!(msg["references"][0], "id-3@example.test");
+    assert_eq!(msg["in_reply_to"], "id-34@example.test");
+    let ambiguous = one(b"Subject: Thread\r\nIn-Reply-To: <one@test> <two@test>\r\nReferences: <bad> <a @test> <ok@example.test>\r\n\r\nHello");
+    assert!(ambiguous.get("in_reply_to").is_none());
+    assert_eq!(
+        ambiguous["references"],
+        serde_json::json!(["ok@example.test"])
+    );
+}
+
+#[test]
+fn rich_annotations_follow_unicode_boundaries_and_keep_nested_text() {
+    let msg = one(
+        "Subject: Notes\r\nContent-Type: text/html; charset=utf-8\r\n\r\n \
+        <h1>Grön 🌿</h1><p>Here <b>bold</b> <i>slanted</i></p><blockquote>quote</blockquote>\
+        <pre>code</pre><table><tr><th>Title</th><td>Cell</td></tr></table>\
+        <a href='https://actual.example.test/path'>https://label.example.test</a>\
+        <a href='https://name:secret@example.test/'>credentials</a>\
+        <a href='file:///system'>file</a>"
+            .as_bytes(),
+    );
+    let body = msg["body"].as_str().unwrap();
+    assert!(!body.contains("secret"));
+    let mut previous = 0;
+    let mut styles = Vec::new();
+    for run in msg["blocks"].as_array().unwrap() {
+        let start = run["start"].as_u64().unwrap() as usize;
+        let end = run["end"].as_u64().unwrap() as usize;
+        assert!(start >= previous && start < end);
+        styles.push((run["style"].as_str().unwrap(), body[start..end].trim()));
+        previous = end;
+    }
+    for pair in [
+        ("heading", "Grön 🌿"),
+        ("strong", "bold"),
+        ("emphasis", "slanted"),
+        ("quote", "quote"),
+        ("code", "code"),
+        ("cell", "Cell"),
+        ("destination", "https://actual.example.test/path"),
+    ] {
+        assert!(styles.contains(&pair), "{styles:?}");
+    }
+    let links = msg["links"].as_array().unwrap();
+    assert_eq!(links.len(), 3);
+    for (link, wanted) in links.iter().zip([
+        "https://actual.example.test/path",
+        "link omitted",
+        "link omitted",
+    ]) {
+        let start = link["start"].as_u64().unwrap() as usize;
+        let end = link["end"].as_u64().unwrap() as usize;
+        assert_eq!(&body[start..end], wanted);
+    }
+}
+
+#[test]
+fn annotation_limits_preserve_the_readable_text() {
+    let raw = format!(
+        "Subject: Many\nContent-Type: text/html\n\n{}Finally",
+        "<b>A</b><a href='https://example.test/'>B</a>".repeat(600)
+    );
+    let msg = one(raw.as_bytes());
+    assert_eq!(msg["blocks"].as_array().unwrap().len(), 1024);
+    assert_eq!(msg["links"].as_array().unwrap().len(), 64);
+    assert!(msg["body"].as_str().unwrap().ends_with("Finally"));
+}
+
+#[test]
+fn only_small_plain_text_parts_provide_inert_previews() {
+    let mut raw = String::from(
+        "Subject: Files\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nBody",
+    );
+    let large = "L".repeat(12 * 1024 + 1);
+    for (mime, data) in [
+        ("text/html", "<a href='https://example.test/'>HTML</a>"),
+        ("text/plain", "Read\r\nthis\u{202e}!"),
+        ("text/plain", large.as_str()),
+        ("application/octet-stream", "BINARY"),
+    ] {
+        raw.push_str(&format!("\r\n--x\r\nContent-Type: {mime}; charset=utf-8\r\nContent-Disposition: attachment; filename=sample.txt\r\n\r\n{data}"));
+    }
+    raw.push_str("\r\n--x--\r\n");
+    let msg = one(raw.as_bytes());
+    assert_eq!(msg["attachments"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        msg["previews"],
+        serde_json::json!([{"part":1,"text":"Read\nthis!"}])
+    );
+    assert_eq!(msg["body"], "Body");
+    assert!(!msg.to_string().contains("BINARY"));
+}
+
+#[test]
 fn legacy_headers_and_body_keep_the_actual_sender_and_encoding() {
     let msg = one(b"From: =?utf-8?B?SsO2cmc=?= <j@example.test>\r\n\
         To: team@example.test, work@example.test\r\n\

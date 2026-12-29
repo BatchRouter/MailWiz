@@ -42,7 +42,18 @@ function run(raw) {
 }
 
 const [msg] = run("From: Dev <dev@example.test>\r\nSubject: Wash\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<h2>Check</h2><script>hidden</script><img src='http://localhost:81/tracker'><a href='https://actual.example.test'>label</a>");
-assert.deepEqual(msg, {from:"Dev <dev@example.test>", from_addr:"dev@example.test", reply_to:null, cc:"", subject:"Wash", body:"Check\nlabel [https://actual.example.test]", html:true, attachments:[], id:"", date:"", to:"", calendar:""});
+const { blocks, links, ...plain } = msg;
+assert.deepEqual(plain, {from:"Dev <dev@example.test>", from_addr:"dev@example.test", reply_to:null, cc:"", subject:"Wash", body:"Check\nlabel [https://actual.example.test]", html:true, attachments:[], id:"", date:"", to:"", calendar:""});
+assert.deepEqual(blocks, [
+  { start: 0, end: 5, style: "subheading" },
+  { start: 13, end: 40, style: "destination" },
+]);
+assert.deepEqual(links, [{ label: 6, start: 13, end: 40 }]);
+const [thread] = run("Subject: Reply\nIn-Reply-To: <test@example.test>\nReferences: <first@example.test> <test@example.test>\n\nHi");
+assert.equal(thread.in_reply_to,"test@example.test");
+assert.deepEqual(thread.references,["first@example.test","test@example.test"]);
+const [files] = run("Subject: Review\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: text/plain\n\nHi\n--x\nContent-Type: text/plain\nContent-Disposition: attachment; filename=notes.txt\n\nRead only\n--x--\n");
+assert.deepEqual(files.previews,[{part:0,text:"Read only"}]);
 const [reply] = run("From: \"A, B\" <a@example.test>\nReply-To: Team <team@example.test>\nCc: c@example.test\n\nHello");
 assert.equal(reply.from_addr, "a@example.test");
 assert.equal(reply.reply_to, "team@example.test");

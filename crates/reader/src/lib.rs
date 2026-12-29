@@ -31,6 +31,22 @@ struct Letter {
     attachments: Vec<Attachment>,
     calendar: String,
     id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    in_reply_to: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    references: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    blocks: Vec<html::Block>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<html::Link>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    previews: Vec<Preview>,
+}
+
+#[derive(Serialize, Debug)]
+struct Preview {
+    part: usize,
+    text: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -156,11 +172,51 @@ fn attachment(part: MessagePart<'_>) -> Attachment {
     }
 }
 
-fn display_body(msg: &Message<'_>) -> Result<(String, bool)> {
+// Only allow short, explicitly declared plain text. A text declaration on
+// a program or an HTML file still produces inert, selectable characters.
+fn files(msg: &Message<'_>) -> (Vec<Attachment>, Vec<Preview>) {
+    let mut budget = 32 * 1024;
+    let mut previews = Vec::new();
+    let mut attachments = Vec::new();
+    for (part, file) in msg.attachments().enumerate() {
+        let info = attachment(file);
+        if previews.len() < 8
+            && file.is_content_type("text", "plain")
+            && (1..=12 * 1024).contains(&info.size)
+            && let Some(decoded) = file.text()
+            && decoded.len() <= budget.min(12 * 1024)
+        {
+            let text: String = decoded
+                .chars()
+                .filter(|&c| visible(c) || matches!(c, '\n' | '\t'))
+                .collect();
+            if !text.trim().is_empty() {
+                budget -= text.len();
+                previews.push(Preview { part, text });
+            }
+        }
+        attachments.push(info);
+    }
+    (attachments, previews)
+}
+
+// These fields are hints for grouping within an account. Do not repair,
+// truncate or use a header as an authorization or mailbox identifier.
+fn thread_id(value: &str) -> bool {
+    value.len() <= 512
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'<' && b != b'>')
+        && value.split_once('@').is_some_and(|(local, host)| {
+            !local.is_empty() && !host.is_empty() && !host.contains('@')
+        })
+}
+
+fn display_body(msg: &Message<'_>) -> Result<Letter> {
     // mail-parser mirrors a missing alternative into the other list. Inspect
     // the actual MIME type before choosing the preview path.
     for want_html in [false, true] {
-        let mut body = String::new();
+        let mut letter = Letter::default();
         for part in msg
             .text_body()
             .chain(msg.html_body().filter(|p| !p.in_text_body()))
@@ -172,15 +228,17 @@ fn display_body(msg: &Message<'_>) -> Result<(String, bool)> {
                 continue;
             }
             let Some(text) = part.text() else { continue };
-            let text = if want_html {
-                html::extract(&text)?
-            } else {
-                text.replace("\r\n", "\n")
-                    .replace('\r', "\n")
-                    .chars()
-                    .filter(|&c| visible(c) || matches!(c, '\n' | '\t'))
-                    .collect()
-            };
+            if want_html {
+                html::extract(&text, &mut letter)?;
+                continue;
+            }
+            let text: String = text
+                .replace("\r\n", "\n")
+                .replace('\r', "\n")
+                .chars()
+                .filter(|&c| visible(c) || matches!(c, '\n' | '\t'))
+                .collect();
+            let body = &mut letter.body;
             let preview = text.trim_matches('\n');
             if preview.trim().is_empty() {
                 continue;
@@ -193,11 +251,12 @@ fn display_body(msg: &Message<'_>) -> Result<(String, bool)> {
             }
             body.push_str(preview);
         }
-        if !body.is_empty() {
-            return Ok((body, want_html));
+        if !letter.body.is_empty() {
+            letter.html = want_html;
+            return Ok(letter);
         }
     }
-    Ok((String::new(), false))
+    Ok(Letter::default())
 }
 
 fn read(parser: &MessageParser, raw: &[u8]) -> Result<Letter> {
@@ -217,7 +276,8 @@ fn read(parser: &MessageParser, raw: &[u8]) -> Result<Letter> {
     if msg.attachments().len() > MAX_ATTACHMENTS {
         return Err("A message can have at most 128 attachments.");
     }
-    let (body, html) = display_body(&msg)?;
+    let displayed = display_body(&msg)?;
+    let (attachments, previews) = files(&msg);
     // Calendar text stays inert until the user reviews the event. Never act
     // on a nested forwarded message's invitation as the sender's own.
     let mut calendar = String::new();
@@ -262,10 +322,27 @@ fn read(parser: &MessageParser, raw: &[u8]) -> Result<Letter> {
             .map(|date| date.to_rfc3339())
             .unwrap_or_default(),
         id: line(msg.message_id().unwrap_or_default(), 512),
-        body,
-        html,
+        in_reply_to: msg
+            .in_reply_to()
+            .filter(|ids| ids.len() == 1)
+            .and_then(|ids| ids.first())
+            .filter(|id| thread_id(id))
+            .unwrap_or_default()
+            .to_owned(),
+        references: msg
+            .references()
+            .map(|ids| {
+                ids.iter()
+                    .skip(ids.len().saturating_sub(32))
+                    .filter(|id| thread_id(id))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
         calendar,
-        attachments: msg.attachments().map(attachment).collect(),
+        attachments,
+        previews,
+        ..displayed
     })
 }
 

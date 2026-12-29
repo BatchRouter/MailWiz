@@ -23,6 +23,11 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
         "compact-people",
         "people",
         "edit-person",
+        "newsletter",
+        "attachment",
+        "search",
+        "sv-inbox",
+        "palette",
     ];
     if scene >= names.len() {
         return;
@@ -89,6 +94,23 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
             13 => app
                 .people
                 .start(&app.p.book, "Mira Lind", "mira@example.org"),
+            14 => {
+                app.folder(Folder::Inbox);
+                app.select(4);
+            }
+            15 => app.select(3),
+            16 => {
+                app.folder(Folder::All);
+                app.query = "has:attachment OR subject:weekend".into();
+            }
+            17 => {
+                app.folder(Folder::Inbox);
+                app.p.appearance.sv = true;
+            }
+            18 => {
+                app.p.appearance.sv = false;
+                app.demo_commands(ctx);
+            }
             _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }

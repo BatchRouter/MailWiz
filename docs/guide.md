@@ -6,7 +6,7 @@ Open MailWiz normally to use your own mail. Run `mailwiz --demo` for eight inven
 
 Use **Open** or Ctrl+O and choose an EML, Apple EMLX, mbox or ICS file. You can also drop one file on the window or pass its path as the first argument. Try a copy first. A mailbox must fit in 4 MiB and contain no more than 256 messages. Export Outlook MSG or PST items to EML before opening them. See [message formats and limits](reader.md).
 
-MailWiz keeps a readable local representation. It discards the original MIME bytes, incoming attachment data and remote images. Keep your original emails. A local copy cannot restore them.
+MailWiz keeps a readable local representation. It discards the original MIME bytes and remote images. Small plain-text attachment previews may remain with a message. Keep your original emails. A local copy cannot restore them.
 
 ## Connect an account
 
@@ -16,11 +16,15 @@ On Windows, **Remember on this PC…** is available after a successful connectio
 
 A successful sign-in reads up to 25 recent messages from INBOX. Select an account and choose **Check inbox** to refresh it. Each connection is explicit. Use the unified inbox to search across downloaded messages. Under **All accounts**, **Check inbox** checks all signed-in accounts in sequence. An unavailable account does not block the rest. The reader keeps your current selection. **On this device** shows imported messages. Sign out from Accounts to drop a local session. Forgetting the account removes its settings and leaves downloaded mail available. Use the provider's own security page to revoke a grant.
 
-Checks are manual by default. Once connected, open **Accounts** and choose **5 min**, **15 min** or **30 min** under **Check all connected inboxes**. MailWiz starts a timed check only while you are viewing mail. The check covers all signed-in accounts even when you are looking at just one. Missed intervals coalesce into one check. Select **Manual** to stop. A failed check, a new connection, signing out of every account or closing MailWiz resets this preference.
+Checks are manual by default. Once connected, open **Accounts** and choose **5 min**, **15 min** or **30 min** under **Check all connected inboxes**. The timer works across views during this session. Checks wait for other jobs, confirmations and active send countdowns. Turn on the optional taskbar or Dock signal to request attention when new mail arrives while the window is unfocused. Operating systems can suppress this signal. The check covers all signed-in accounts even when you are looking at just one. Missed intervals coalesce into one check. Select **Manual** to stop. A failed check, a new connection, signing out of every account or closing MailWiz resets this preference.
 
-The [network adapter](delivery.md) uses IMAP over TLS and sends plain-text messages with optional files through TLS-protected SMTP. Local read, snooze, archive, tag and trash actions do not change the provider's mailbox. This preview has no background server sync, push, server-side deletion or Sent-folder upload. A removed local message can return on the next refresh.
+For older messages, select one connected account and choose **Filter and sort → Load older inbox mail**. Each page contains up to 25 messages. An interrupted or failed check can be retried. The [network adapter](delivery.md) reads via IMAP over TLS and submits through TLS-protected SMTP.
+
+Opening a message changes its local read state. Select **Local changes** to apply a single read or star change to the server. Check the displayed account and server before clicking. Fetch the message again if the server changed or a request failed. [How inbox updates work](imap.md). Snooze, archive, tags and trash stay local. The preview has no push, server-side deletion or Sent-folder upload. A removed local message can return on the next refresh.
 
 ## Find and organize
+
+Try <code>subject:"project notes" OR has:followup</code>. Turn on conversation grouping in the filter menu. Choose **Mail rules** for automatic labels or **Follow up** to set a reminder. [Search syntax, rules and reminders](organization.md).
 
 Search applies to the current account and folder. Select **All mail** to include archived items. **Trash** has a separate search scope. Combine words, or prefix one with a minus for exclusion.
 
@@ -38,7 +42,7 @@ Choose the filter icon next to **Check inbox** to save a search, show unread mes
 
 ## Read and reply
 
-Inspect the full address. Display names, dates, links and attachment labels come from the sender and can be deceptive. A pin, avatar or familiar name does not verify identity. The reader prefers plain text, or shows text extracted from HTML. It never follows a link or displays an attachment. Use **Copy message** to copy the text of a long letter when the on-screen preview is shortened. Treat pasted content with care.
+Inspect the full address. Display names, dates, links and attachment labels come from the sender and can be deceptive. A pin, avatar or familiar name does not verify identity. The reader prefers plain text and shows HTML-only content using native text styles. It never follows links or opens incoming files. Small text attachments may have inert previews. [Detached reading and summaries](reading-tools.md). Use **Copy message** to copy the text of a long letter when the on-screen preview is shortened. Treat pasted content with care.
 
 **Reply** uses a single checked Reply-To address when present. Otherwise it uses the parsed sender address. Check the recipient, particularly when Reply-To differs from the sender. Enter an address yourself for ambiguous recipients or previously imported mail without parsed address information. Received Cc addresses appear in the reader and stay out of the reply. A reply to a local Sent copy goes to a single To address. Replies and forwards quote short originals as text and omit originals over 48,000 bytes or 500 lines. Files from the original are always omitted.
 
@@ -50,7 +54,7 @@ When composing, click an empty address field or type part of a name in To, Cc or
 
 ## Write and send
 
-**Compose** reopens the current draft. Select a connected sender. Enter email addresses separated by commas, without display names. Use **Cc / Bcc** for additional recipients. Each recipient field accepts up to 2,048 characters. If a paste exceeds that limit, check the last address and shorten the list before sending. Under **Sending options**, **Edit signature** changes your saved text. Choose **Signature** to insert it. Drafts are local and the message body is plain text.
+**Compose** reopens the current draft. Select a connected sender. Enter email addresses separated by commas, without display names. Use **Cc / Bcc** for additional recipients. Each recipient field accepts up to 2,048 characters. If a paste exceeds that limit, check the last address and shorten the list before sending. Under **Sending options**, **Edit signature** changes your saved text. Choose **Signature** to insert it. Drafts are local. Plain text is the default. See [formatting, signatures and scheduled delivery](compose.md).
 
 ### Attach a file
 
@@ -58,7 +62,7 @@ Choose **Attach file** and pick one regular file on your computer. Repeat for up
 
 MailWiz copies the contents into the draft when you attach a file. If you edit the original, remove the old copy and attach it again. Choose **Review & send** to check the recipients, filenames and sizes. Cancel to change the attachment list. Editing the message or its sending options clears the review.
 
-Windows saves copies with the draft in the protected user profile. The local Sent folder keeps file names and sizes only. Keep the originals. Drafts and attached copies on macOS and Linux last for the current session. Your mail service may impose its own size limit after encoding.
+Windows saves copies with the draft in the protected user profile. The local Sent folder keeps file names and sizes only. Keep the originals. On macOS and Linux a passphrase profile saves drafts and file copies. A temporary session loses them on exit. Your mail service may impose its own size limit after encoding.
 
 ### Undo send
 
@@ -68,15 +72,15 @@ Choose **Off** to use **Send now** after review. Once submission starts, MailWiz
 
 ### If sending stops
 
-On Windows the app must be able to save the profile before starting the submission. A locked, damaged or unwritable profile prevents sending. Do not remove the lock or the profile file. SMTP acceptance cannot guarantee delivery.
+A saved profile must be writable before starting submission. On Linux and macOS, a temporary session requires separate consent at send review because no recovery record survives closing the app. A locked, damaged or unwritable profile prevents sending. Do not remove the lock or the profile file. SMTP acceptance cannot guarantee delivery.
 
 If the connection drops or the application closes during submission, confirm the outcome with your provider. The absence of a local Sent copy does not establish that the message failed. **I checked · return to draft** allows editing and a new send review. If the server accepted the message but the mailbox has no room, clear space and choose **Save to Sent**. That button only stores a local copy. You may instead discard the retained draft after checking the outcome.
 
-The marker survives restarts on Windows. Session-only platforms lose it on close. A 0.1.0 draft has no marker. Enter Cc or Bcc via the recipient switch and clear both fields to hide them again. A new draft has its own editing history.
+The marker survives restarts in a saved profile. Temporary sessions lose it on close. A 0.1.0 draft has no marker. Enter Cc or Bcc via the recipient switch and clear both fields to hide them again. A new draft has its own editing history.
 
 ## Plan your day
 
-Choose **Calendar**, then **New event**, or open an ICS file. For a received invitation, choose **Review invitation**. Check the proposed times, places and event titles before confirming. Opening an ICS file uses the same review. Cancel or leave Calendar to discard the proposal. Imported events stay local. No RSVP, alarm or external request is sent. **Export .ics** writes a new, unencrypted calendar file. Choose a private folder and a new filename. Read [calendar support](calendar.md) before importing recurring meetings or cancellation notices.
+Choose **Calendar**, then **New event** or **New task**. Set a repeat interval and a finite number of copies if needed. Use **Open tasks** to find unfinished work across dates. You can also open an ICS file. For a received invitation, choose **Review invitation**. Check the proposed times, places and event titles before confirming. Opening an ICS file uses the same review. Cancel or leave Calendar to discard the proposal. Imported events stay local. No RSVP, alarm or external request is sent. **Export .ics** writes a new, unencrypted calendar file. Choose a private folder and a new filename. Read [calendar support](calendar.md) before importing recurring meetings or cancellation notices.
 
 ## Appearance and shortcuts
 
@@ -92,10 +96,10 @@ Use **Settings** to choose English or Swedish, follow the shared Wiz theme, swit
 | Settings | Ctrl+, |
 | Return or cancel | Escape |
 
-Use Command in place of Ctrl on macOS.
+Use Command in place of Ctrl on macOS. Press **Ctrl+K** or **Command+K** to find actions. [Customize keyboard shortcuts](commands.md).
 
 ## Where the data lives
 
-Windows uses the signed-in user's DPAPI protection for the local mailbox, account server settings, appearance, contacts, calendar and draft under `%LOCALAPPDATA%\MailWiz`. Other programs running as the same Windows user may still be able to access it. Only one window can own a profile. A locked or unreadable profile opens in a temporary session and the existing file is preserved. Use an absolute `MAILWIZ_HOME` to choose another folder for testing. Demo data and credentials are session-only by default. The optional Windows saved sign-in uses Credential Manager, separate from the mailbox. On macOS and Linux the entire mailbox, settings, contacts, calendar and draft are session-only in this release. Export calendar changes and keep important draft text elsewhere before closing.
+Windows uses the signed-in user's DPAPI protection for the local mailbox, account server settings, appearance, contacts, calendar and draft under `%LOCALAPPDATA%\MailWiz`. Other programs running as the same Windows user may still be able to access it. Only one window can own a profile. A locked or unreadable profile opens in a temporary session and the existing file is preserved. Use an absolute `MAILWIZ_HOME` to choose another folder for testing. Demo data and credentials are session-only by default. The optional Windows saved sign-in uses Credential Manager, separate from the mailbox. On macOS and Linux, choose a [passphrase-protected mailbox](storage.md) or a temporary session. In a temporary session, export calendar changes and keep important draft text elsewhere before closing.
 
 See the [security model](../SECURITY.md), [feature inventory](features.md) and [design research](research.md).
