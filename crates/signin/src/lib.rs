@@ -1,0 +1,256 @@
+//! Session-only authorization for IMAP and SMTP, using the system browser.
+//! See docs/providers.md for registration, permissions, and account restrictions.
+#![forbid(unsafe_code)]
+
+mod callback;
+
+use oauth2::{
+    AuthType, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpRequest,
+    HttpResponse, PkceCodeChallenge, RedirectUrl, Scope, SyncHttpClient, TokenResponse, TokenUrl,
+    basic::{BasicClient, BasicTokenType},
+    url::Url,
+};
+use std::io::{self, Read};
+use std::net::{Ipv4Addr, TcpListener};
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+const GOOGLE_ID: &str = match option_env!("MAILWIZ_GOOGLE_CLIENT_ID") {
+    Some(id) => id,
+    None => "",
+};
+const MICROSOFT_ID: &str = match option_env!("MAILWIZ_MICROSOFT_CLIENT_ID") {
+    Some(id) => id,
+    None => "",
+};
+const GOOGLE_SECRET: &str = match option_env!("MAILWIZ_GOOGLE_CLIENT_SECRET") {
+    Some(secret) => secret,
+    None => "",
+};
+
+const GMAIL: &str = "https://mail.google.com/";
+const IMAP: &str = "https://outlook.office.com/IMAP.AccessAsUser.All";
+const SMTP: &str = "https://outlook.office.com/SMTP.Send";
+const EXCHANGE_FAILED: &str =
+    "Sign-in failed. Check the desktop app registration, mail permissions and connection.";
+const REJECTED: &str = "Sign-in cancelled or denied. Return to MailWiz to try again.";
+const DEADLINE: Duration = Duration::from_secs(180);
+const TOKEN_BODY_LIMIT: usize = 64 * 1024;
+
+/// True when a provider client ID is included at build time.
+/// This checks the identifier's shape. Consent and account access are checked by the provider.
+pub fn configured(microsoft: bool) -> bool {
+    valid_id(microsoft, bundled_id(microsoft))
+}
+
+fn bundled_id(microsoft: bool) -> &'static str {
+    if microsoft { MICROSOFT_ID } else { GOOGLE_ID }
+}
+
+fn valid_id(microsoft: bool, id: &str) -> bool {
+    if microsoft {
+        return id.len() == 36
+            && id.bytes().enumerate().all(|(index, ch)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    ch == b'-'
+                } else {
+                    ch.is_ascii_hexdigit()
+                }
+            });
+    }
+    id.strip_suffix(".apps.googleusercontent.com")
+        .is_some_and(|prefix| {
+            (1..=240).contains(&prefix.len())
+                && prefix
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+        })
+}
+
+struct Registration<'a> {
+    microsoft: bool,
+    email: &'a str,
+    id: &'a str,
+    secret: &'a str,
+}
+
+impl<'a> Registration<'a> {
+    fn new(
+        microsoft: bool,
+        email: &'a str,
+        client_id: &'a str,
+        google_secret: &'a str,
+    ) -> Result<Self, String> {
+        let email = email.trim();
+        if email.len() > 320
+            || email.split_once('@').is_none_or(|(user, domain)| {
+                user.is_empty() || domain.is_empty() || domain.contains('@')
+            })
+            || email.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err("Enter the email address to use for sign-in.".into());
+        }
+        let supplied_id = client_id.trim();
+        let id = if supplied_id.is_empty() {
+            bundled_id(microsoft).trim()
+        } else {
+            supplied_id
+        };
+        if !valid_id(microsoft, id) {
+            return Err(if microsoft {
+                "Enter a Microsoft desktop Application (client) ID from the app registration."
+            } else {
+                "Enter a Google Desktop app client ID ending in .apps.googleusercontent.com."
+            }
+            .into());
+        }
+        // A pasted ID and its secret form one pair. Never mix them with a bundled registration.
+        let secret = if microsoft {
+            ""
+        } else if supplied_id.is_empty() && google_secret.trim().is_empty() {
+            GOOGLE_SECRET.trim()
+        } else {
+            google_secret.trim()
+        };
+        if secret.len() > 512 || !secret.bytes().all(|c| c.is_ascii_graphic()) {
+            return Err("Check the Google desktop client secret.".into());
+        }
+        Ok(Self {
+            microsoft,
+            email,
+            id,
+            secret,
+        })
+    }
+}
+
+/// Blocking operation for a background worker. Opens the default browser and returns an
+/// access token for a fixed provider's XOAUTH2 mail endpoints. The caller owns the session.
+pub fn authorize(
+    microsoft: bool,
+    email: &str,
+    client_id: &str,
+    google_secret: &str,
+) -> Result<String, String> {
+    let registration = Registration::new(microsoft, email, client_id, google_secret)?;
+    let http = http_client()?;
+    sign_in(
+        registration,
+        |url| {
+            webbrowser::open(url.as_str())
+                .map_err(|_| "Open your default browser and try signing in again.".into())
+        },
+        &|request| exchange(&http, request),
+        DEADLINE,
+    )
+}
+
+fn http_client() -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|_| "Could not start the secure sign-in connection.".into())
+}
+
+// Provider responses can contain authorization codes, tokens and account details. Restrict
+// their size and surface only static, actionable errors at the UI boundary.
+fn exchange(client: &reqwest::blocking::Client, request: HttpRequest) -> io::Result<HttpResponse> {
+    let request = reqwest::blocking::Request::try_from(request)
+        .map_err(|_| io::Error::other("Invalid exchange request"))?;
+    let reply = client
+        .execute(request)
+        .map_err(|_| io::Error::other("Token endpoint unavailable"))?;
+    if !reply.status().is_success() {
+        return Err(io::Error::other("Token exchange failed"));
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    reply
+        .take(TOKEN_BODY_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > TOKEN_BODY_LIMIT {
+        return Err(io::Error::other("Token response too large"));
+    }
+    oauth2::http::Response::builder()
+        .header("Content-Type", "application/json")
+        .body(std::mem::take(&mut *bytes))
+        .map_err(io::Error::other)
+}
+
+fn sign_in(
+    app: Registration<'_>,
+    launch: impl FnOnce(&Url) -> Result<(), String>,
+    transport: &impl SyncHttpClient,
+    timeout: Duration,
+) -> Result<String, String> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .map_err(|_| "Could not start the local sign-in listener. Check your firewall.")?;
+    let port = listener
+        .local_addr()
+        .map_err(|_| "Local sign-in failed.")?
+        .port();
+    let (auth, token, host, scopes): (_, _, _, &[&str]) = if app.microsoft {
+        (
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            "localhost",
+            &[IMAP, SMTP],
+        )
+    } else {
+        (
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            "https://oauth2.googleapis.com/token",
+            "127.0.0.1",
+            &[GMAIL],
+        )
+    };
+    let authority = format!("{host}:{port}");
+    let mut client = BasicClient::new(ClientId::new(app.id.to_owned()))
+        .set_auth_uri(AuthUrl::new(auth.into()).map_err(|_| EXCHANGE_FAILED)?)
+        .set_token_uri(TokenUrl::new(token.into()).map_err(|_| EXCHANGE_FAILED)?)
+        .set_auth_type(AuthType::RequestBody)
+        .set_redirect_uri(
+            RedirectUrl::new(format!("http://{authority}/")).map_err(|_| EXCHANGE_FAILED)?,
+        );
+    if !app.secret.is_empty() {
+        client = client.set_client_secret(ClientSecret::new(app.secret.to_owned()));
+    }
+    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+    let mut request = client
+        .authorize_url(CsrfToken::new_random)
+        .set_pkce_challenge(challenge)
+        .add_extra_param("login_hint", app.email)
+        .add_scopes(scopes.iter().map(|s| Scope::new((*s).to_string())));
+    if app.microsoft {
+        request = request.add_extra_param("response_mode", "query");
+    } else {
+        request = request.add_extra_param("access_type", "online");
+    }
+    let (url, state) = request.url();
+    launch(&url)?;
+    let code: AuthorizationCode =
+        callback::wait(listener, &authority, &state, app.microsoft, timeout)?;
+    let token = client
+        .exchange_code(code)
+        .set_pkce_verifier(verifier)
+        .request(transport)
+        .map_err(|_| EXCHANGE_FAILED)?;
+    let raw = token.access_token().secret();
+    if token.token_type() != &BasicTokenType::Bearer
+        || token
+            .expires_in()
+            .is_some_and(|lifetime| lifetime.is_zero())
+        || raw.is_empty()
+        || raw.len() > 8192
+        || !raw.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err(EXCHANGE_FAILED.into());
+    }
+    Ok(raw.clone())
+}
+
+#[cfg(test)]
+mod tests;

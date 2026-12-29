@@ -1,0 +1,516 @@
+use super::{Agenda, Event, When, lang};
+use chrono::{Datelike, Days, Local, Months, NaiveDate};
+use egui::{
+    Align, Align2, Key, Layout, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, vec2,
+};
+use wiz_ui::{Button, Icon, fonts, palette};
+
+const MONTHS: [[&str; 12]; 2] = [
+    [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
+    [
+        "januari",
+        "februari",
+        "mars",
+        "april",
+        "maj",
+        "juni",
+        "juli",
+        "augusti",
+        "september",
+        "oktober",
+        "november",
+        "december",
+    ],
+];
+const DAYS: [[&str; 7]; 2] = [
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    ["Mån", "Tis", "Ons", "Tor", "Fre", "Lör", "Sön"],
+];
+
+pub(super) struct Draft {
+    pub title: String,
+    pub place: String,
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            place: String::new(),
+            start: "09:00".into(),
+            end: "10:00".into(),
+            all_day: false,
+        }
+    }
+}
+
+pub(super) struct State {
+    pub day: NaiveDate,
+    pub draft: Draft,
+    editing: bool,
+    remove: Option<usize>,
+    error: Option<&'static str>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::for_day(Local::now().date_naive())
+    }
+}
+
+impl State {
+    pub fn for_day(day: NaiveDate) -> Self {
+        Self {
+            day,
+            editing: false,
+            draft: Draft::default(),
+            remove: None,
+            error: None,
+        }
+    }
+
+    pub fn clear_confirmation(&mut self) {
+        self.remove = None;
+        self.error = None;
+    }
+
+    fn set_day(&mut self, day: NaiveDate) {
+        if (1..=9999).contains(&day.year()) {
+            self.day = day;
+            self.clear_confirmation();
+        }
+    }
+
+    pub(super) fn move_by(&mut self, delta: i32, month: bool) {
+        let amount = delta.unsigned_abs();
+        let next = match (month, delta < 0) {
+            (true, true) => self.day.checked_sub_months(Months::new(amount)),
+            (true, false) => self.day.checked_add_months(Months::new(amount)),
+            (false, true) => self.day.checked_sub_days(Days::new(u64::from(amount))),
+            (false, false) => self.day.checked_add_days(Days::new(u64::from(amount))),
+        };
+        if let Some(day) = next {
+            self.set_day(day);
+        }
+    }
+
+    fn month_toolbar(&mut self, ui: &mut Ui, sv: bool, today: NaiveDate) {
+        ui.horizontal_wrapped(|ui| {
+            let month = MONTHS[sv as usize][self.day.month0() as usize];
+            let title = format!("{month} {}", self.day.year());
+            ui.label(fonts::heading(ui.ctx(), title).size(20.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(Button::icon(
+                        Icon::Forward,
+                        lang(sv, "Next month", "Nästa månad"),
+                    ))
+                    .clicked()
+                {
+                    self.move_by(1, true);
+                }
+                if ui
+                    .add(Button::quiet(Icon::Calendar, lang(sv, "Today", "I dag")))
+                    .clicked()
+                {
+                    self.set_day(today);
+                }
+                if ui
+                    .add(Button::icon(
+                        Icon::Back,
+                        lang(sv, "Previous month", "Föregående månad"),
+                    ))
+                    .clicked()
+                {
+                    self.move_by(-1, true);
+                }
+            });
+        });
+        ui.add_space(12.);
+    }
+
+    fn month(&mut self, ui: &mut Ui, sv: bool, events: &[Event], today: NaiveDate) {
+        self.month_toolbar(ui, sv, today);
+        let colors = palette(ui.ctx());
+        let first = self.day.with_day(1).expect("a month has a first day");
+        let grid_start = first - Days::new(first.weekday().num_days_from_monday().into());
+        let mut counts = [0usize; 42];
+        let grid_end = grid_start + Days::new(41);
+        for event in events {
+            let from = event.first_day().max(grid_start);
+            let until = event.last_day().min(grid_end);
+            if from <= until {
+                let left = from.signed_duration_since(grid_start).num_days() as usize;
+                let right = until.signed_duration_since(grid_start).num_days() as usize;
+                for count in &mut counts[left..=right] {
+                    *count += 1;
+                }
+            }
+        }
+        let gap = 3.;
+        let width = ((ui.available_width() - 6. * gap) / 7.).floor().max(18.);
+        let height = (width * 0.88).clamp(34., 56.);
+        let font = fonts::font(ui.ctx(), if width < 33.0 { 12. } else { 14. }, 600.);
+        let small = fonts::font(ui.ctx(), 11., 600.);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(gap);
+            ui.horizontal(|ui| {
+                for label in DAYS[sv as usize] {
+                    let (_, r) = ui.allocate_space(vec2(width, 22.));
+                    ui.painter().text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        small.clone(),
+                        colors.muted,
+                    );
+                }
+            });
+            let day_id = ui.id().with("calendar-day");
+            for week in 0..6 {
+                ui.horizontal(|ui| {
+                    for column in 0..7 {
+                        let index = week * 7 + column;
+                        let day = grid_start + Days::new(index as u64);
+                        let count = counts[index];
+                        let selected = day == self.day;
+                        let (_, rect) = ui.allocate_space(vec2(width, height));
+                        let response = ui.interact(rect, day_id.with(day), Sense::click());
+                        let label = format!(
+                            "{} · {} {}",
+                            day.format("%Y-%m-%d"),
+                            count,
+                            lang(sv, "events", "händelser")
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                true,
+                                selected,
+                                &label,
+                            )
+                        });
+                        let mut focus = false;
+                        if response.has_focus() {
+                            for (key, n, month) in [
+                                (Key::ArrowLeft, -1, false),
+                                (Key::ArrowRight, 1, false),
+                                (Key::ArrowUp, -7, false),
+                                (Key::ArrowDown, 7, false),
+                                (Key::PageUp, -1, true),
+                                (Key::PageDown, 1, true),
+                            ] {
+                                if ui.input_mut(|input| {
+                                    input.consume_key(egui::Modifiers::NONE, key)
+                                }) {
+                                    self.set_day(day);
+                                    self.move_by(n, month);
+                                    focus = true;
+                                }
+                            }
+                        }
+                        if response.clicked() {
+                            self.set_day(day);
+                        }
+                        if focus {
+                            ui.memory_mut(|mem| mem.request_focus(day_id.with(self.day)));
+                        }
+                        let fill = if selected {
+                            colors.accent
+                        } else if response.hovered() {
+                            colors.hover
+                        } else if column >= 5 {
+                            colors.surface
+                        } else {
+                            colors.panel
+                        };
+                        let ink = if selected {
+                            colors.ink
+                        } else if day.month() != first.month() {
+                            colors.muted
+                        } else {
+                            colors.text
+                        };
+                        let painter = ui.painter();
+                        painter.rect_filled(rect, 7.0, fill);
+                        if day == today || response.has_focus() {
+                            painter.rect_stroke(
+                                rect,
+                                7.0,
+                                Stroke::new(
+                                    1.5_f32,
+                                    if selected { colors.ink } else { colors.accent },
+                                ),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        painter.text(
+                            rect.center() - vec2(0., 2.),
+                            Align2::CENTER_CENTER,
+                            day.day(),
+                            font.clone(),
+                            ink,
+                        );
+                        let dots = count.min(3);
+                        for spot in 0..dots {
+                            let dx = 5. * (spot as f32 - (dots as f32 - 1.) / 2.);
+                            painter.circle_filled(
+                                rect.center_bottom() + vec2(dx, -7.),
+                                1.8,
+                                if selected { colors.ink } else { colors.accent },
+                            );
+                        }
+                        response.on_hover_text(label);
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn time_label(event: &Event, sv: bool) -> String {
+    if matches!(event.start, When::Date(_)) {
+        let first = event.first_day();
+        let last = event.last_day();
+        if first != last {
+            return format!("{} – {}", first.format("%Y-%m-%d"), last.format("%Y-%m-%d"));
+        }
+        return lang(sv, "All day", "Hela dagen").into();
+    }
+    let start = event.start.local();
+    let mut time = start.format("%H:%M").to_string();
+    if let Some(end) = event.end {
+        let end = end.local();
+        time = if start.date() == end.date() {
+            format!("{time} – {}", end.format("%H:%M"))
+        } else {
+            format!(
+                "{} – {}",
+                start.format("%m-%d %H:%M"),
+                end.format("%m-%d %H:%M")
+            )
+        };
+    }
+    time
+}
+
+impl Agenda {
+    /// Draw a month and the selected day's events within the remaining panel.
+    pub fn show(&mut self, ui: &mut Ui, sv: bool) {
+        let today = Local::now().date_naive();
+        ScrollArea::vertical()
+            .id_salt("mailwiz.month")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(8.);
+                let width = ui.available_width();
+                if width >= 670. {
+                    ui.horizontal_top(|ui| {
+                        let left = (width * 0.52).min(540.);
+                        ui.allocate_ui_with_layout(
+                            vec2(left, 0.),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(left);
+                                wiz_ui::card(ui, None, |ui| {
+                                    self.state.month(ui, sv, &self.events, today)
+                                });
+                            },
+                        );
+                        ui.add_space(10.);
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            self.day_view(ui, sv, today);
+                        });
+                    });
+                } else {
+                    wiz_ui::card(ui, None, |ui| self.state.month(ui, sv, &self.events, today));
+                    ui.add_space(14.);
+                    self.day_view(ui, sv, today);
+                }
+            });
+    }
+
+    fn day_view(&mut self, ui: &mut Ui, sv: bool, today: NaiveDate) {
+        let colors = palette(ui.ctx());
+        let day = self.state.day;
+        let dow = DAYS[sv as usize][day.weekday().num_days_from_monday() as usize];
+        let month = MONTHS[sv as usize][day.month0() as usize];
+        let display = if day == today {
+            lang(sv, "Today", "I dag")
+        } else {
+            dow
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                fonts::heading(ui.ctx(), format!("{display}, {} {month}", day.day())).size(19.),
+            );
+            if !self.state.editing
+                && ui
+                    .add(Button::secondary(
+                        Icon::Plus,
+                        lang(sv, "New event", "Ny händelse"),
+                    ))
+                    .clicked()
+            {
+                self.state.editing = true;
+                self.state.clear_confirmation();
+            }
+        });
+        ui.add_space(8.);
+        if self.state.editing {
+            wiz_ui::card(ui, None, |ui| self.editor(ui, sv));
+            ui.add_space(8.);
+        }
+        let mut remove = None;
+        let mut visible = 0;
+        for (index, event) in self
+            .events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.occurs(day))
+        {
+            visible += 1;
+            ui.push_id(index, |ui| {
+                wiz_ui::card(ui, None, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            fonts::weight(ui.ctx(), time_label(event, sv), 600.)
+                                .color(colors.accent),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .add(Button::icon(
+                                    Icon::Trash,
+                                    lang(sv, "Remove event", "Ta bort händelse"),
+                                ))
+                                .clicked()
+                            {
+                                self.state.remove = Some(index);
+                            }
+                        });
+                    });
+                    let name = if event.title.is_empty() {
+                        lang(sv, "Untitled event", "Namnlös händelse")
+                    } else {
+                        &event.title
+                    };
+                    ui.label(fonts::heading(ui.ctx(), name).size(16.));
+                    if !event.place.is_empty() {
+                        ui.label(RichText::new(&event.place).color(colors.muted));
+                    }
+                    if self.state.remove == Some(index) {
+                        ui.label(lang(
+                            sv,
+                            "Remove this event from your local calendar?",
+                            "Ta bort händelsen från din lokala kalender?",
+                        ));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add(Button::secondary(
+                                    Icon::Trash,
+                                    lang(sv, "Remove", "Ta bort"),
+                                ))
+                                .clicked()
+                            {
+                                remove = Some(index);
+                            }
+                            if ui
+                                .add(Button::quiet(Icon::Close, lang(sv, "Cancel", "Avbryt")))
+                                .clicked()
+                            {
+                                self.state.remove = None;
+                            }
+                        });
+                    }
+                });
+            });
+            ui.add_space(5.);
+        }
+        if let Some(index) = remove {
+            self.events.remove(index);
+            self.state.remove = None;
+        }
+        if visible == 0 && !self.state.editing {
+            ui.label(lang(
+                sv,
+                "No events on this day.",
+                "Inga händelser den här dagen.",
+            ));
+        }
+        ui.add_space(6.);
+        ui.label(
+            RichText::new(lang(
+                sv,
+                "Local calendar. Times use this device’s clock.",
+                "Lokal kalender. Tider visas i enhetens tidszon.",
+            ))
+            .color(colors.muted)
+            .small(),
+        );
+    }
+
+    fn editor(&mut self, ui: &mut Ui, sv: bool) {
+        let draft = &mut self.state.draft;
+        ui.label(lang(sv, "Title", "Rubrik"));
+        let title = wiz_ui::text_edit(ui, &mut draft.title)
+            .desired_width(f32::INFINITY)
+            .char_limit(180);
+        ui.add(title);
+        ui.label(lang(sv, "Location (optional)", "Plats (valfritt)"));
+        let place = wiz_ui::text_edit(ui, &mut draft.place)
+            .desired_width(f32::INFINITY)
+            .char_limit(180);
+        ui.add(place);
+        ui.checkbox(&mut draft.all_day, lang(sv, "All day", "Hela dagen"));
+        if !draft.all_day {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(lang(sv, "From", "Från"));
+                ui.add(
+                    wiz_ui::text_edit(ui, &mut draft.start)
+                        .desired_width(52.)
+                        .char_limit(5),
+                );
+                ui.label(lang(sv, "To", "Till"));
+                ui.add(
+                    wiz_ui::text_edit(ui, &mut draft.end)
+                        .desired_width(52.)
+                        .char_limit(5),
+                );
+            });
+        }
+        if let Some(why) = self.state.error {
+            ui.colored_label(palette(ui.ctx()).danger, why);
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(Button::primary(Icon::Check, lang(sv, "Save", "Spara")))
+                .clicked()
+            {
+                self.state.error = self.create(sv).err();
+            }
+            if ui
+                .add(Button::quiet(Icon::Close, lang(sv, "Cancel", "Avbryt")))
+                .clicked()
+            {
+                self.state = State::for_day(self.state.day);
+            }
+        });
+    }
+}
