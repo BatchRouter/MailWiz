@@ -54,6 +54,7 @@ fn check_flow(microsoft: bool, secret: &str) {
     let mut tab = None;
     let token = sign_in(
         registration,
+        false,
         |url| {
             assert_eq!(url.scheme(), "https");
             assert_eq!(
@@ -124,7 +125,7 @@ fn check_flow(microsoft: bool, secret: &str) {
         Duration::from_secs(3),
     )
     .unwrap();
-    assert_eq!(token, "sample-token");
+    assert_eq!(token.access.as_str(), "sample-token");
     let mut reply = String::new();
     tab.unwrap().read_to_string(&mut reply).unwrap();
     assert!(reply.starts_with("HTTP/1.1 200 OK"));
@@ -162,6 +163,7 @@ fn distinct_session_state_and_proofs() {
         let registration = Registration::new(true, EMAIL, AZURE, "").unwrap();
         let result = sign_in(
             registration,
+            false,
             |url| {
                 let params = parameters(url);
                 seen.push((params["state"].clone(), params["code_challenge"].clone()));
@@ -170,7 +172,7 @@ fn distinct_session_state_and_proofs() {
             &|_| ok_response(SESSION),
             Duration::from_secs(2),
         );
-        assert_eq!(result.unwrap_err(), "Synthetic browser closed");
+        assert_eq!(result.err().unwrap(), "Synthetic browser closed");
     }
     assert_ne!(seen[0].0, seen[1].0);
     assert_ne!(seen[0].1, seen[1].1);
@@ -181,6 +183,7 @@ fn invalid_callbacks_do_not_consume_sign_in() {
     let registration = Registration::new(true, EMAIL, AZURE, "").unwrap();
     let result = sign_in(
         registration,
+        false,
         |url| {
             let mut bad = url.clone();
             bad.query_pairs_mut()
@@ -197,7 +200,7 @@ fn invalid_callbacks_do_not_consume_sign_in() {
         },
         Duration::from_secs(3),
     );
-    assert_eq!(result.unwrap(), "sample-token");
+    assert_eq!(result.unwrap().access.as_str(), "sample-token");
 }
 
 #[test]
@@ -206,6 +209,7 @@ fn denial_is_terminal_and_redacted() {
     let registration = Registration::new(false, EMAIL, GOOGLE, SECRET).unwrap();
     let result = sign_in(
         registration,
+        false,
         |url| {
             let _tab = fake_browser(url, "error=access_denied&error_description=private-data");
             Ok(())
@@ -216,7 +220,7 @@ fn denial_is_terminal_and_redacted() {
         },
         Duration::from_secs(2),
     );
-    assert_eq!(result.unwrap_err(), REJECTED);
+    assert_eq!(result.err().unwrap(), REJECTED);
     assert!(!used.get());
 }
 
@@ -248,6 +252,7 @@ fn provider_failures_are_redacted_and_tokens_are_validated() {
         let registration = Registration::new(true, EMAIL, AZURE, "").unwrap();
         let result = sign_in(
             registration,
+            false,
             |url| {
                 let _tab = fake_browser(url, "code=approved");
                 Ok(())
@@ -255,7 +260,7 @@ fn provider_failures_are_redacted_and_tokens_are_validated() {
             &|_| ok_response(reply.as_bytes()),
             Duration::from_secs(2),
         );
-        assert_eq!(result.unwrap_err(), EXCHANGE_FAILED);
+        assert_eq!(result.err().unwrap(), EXCHANGE_FAILED);
     }
 }
 
@@ -310,4 +315,192 @@ fn https_only_exchange_rejects_cleartext_before_connecting() {
         .unwrap();
     assert!(exchange(&http_client().unwrap(), request).is_err());
     assert!(matches!(listener.accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock));
+}
+
+const INITIAL: &[u8] = br#"{"access_token":"sample-token","refresh_token":"initial","expires_in":3600,"token_type":"Bearer"}"#;
+const ROTATED: &[u8] = br#"{"access_token":"new-access","refresh_token":"rotated","expires_in":3600,"token_type":"Bearer"}"#;
+
+fn synthetic_session(microsoft: bool, renew: bool, response: &[u8]) -> Session {
+    let id = if microsoft { AZURE } else { GOOGLE };
+    let registration = Registration::new(microsoft, EMAIL, id, SECRET).unwrap();
+    let grant = sign_in(
+        registration,
+        renew,
+        |url| {
+            let params = parameters(url);
+            if microsoft {
+                let scopes = if renew {
+                    format!("{IMAP} {SMTP} offline_access")
+                } else {
+                    format!("{IMAP} {SMTP}")
+                };
+                assert_eq!(params["scope"], scopes);
+                assert!(!params.contains_key("access_type"));
+            } else {
+                assert_eq!(params["scope"], GMAIL);
+                assert_eq!(
+                    params["access_type"],
+                    if renew { "offline" } else { "online" }
+                );
+                assert_eq!(
+                    params.get("prompt").map(String::as_str),
+                    renew.then_some("consent")
+                );
+            }
+            assert!(!url.as_str().contains(SECRET));
+            let _tab = fake_browser(url, "code=accepted");
+            Ok(())
+        },
+        &|_: HttpRequest| ok_response(response),
+        Duration::from_secs(3),
+    )
+    .unwrap();
+    Session::browser(registration, grant)
+}
+
+#[test]
+fn renewal_is_opt_in_and_bound_to_mailbox_provider_and_method() {
+    fn never(_: HttpRequest) -> io::Result<HttpResponse> {
+        panic!("unexpected network call")
+    }
+    for ms in [true, false] {
+        let password = Session::password(Zeroizing::new("temporary".to_owned()));
+        assert!(password.obtain(Some(ms), EMAIL, &never).is_err());
+        assert_eq!(
+            password.credential(None, EMAIL).unwrap().as_str(),
+            "temporary"
+        );
+        let session = synthetic_session(ms, false, INITIAL);
+        assert!(session.obtain(None, EMAIL, &never).is_err());
+        assert!(session.obtain(Some(!ms), EMAIL, &never).is_err());
+        assert!(
+            session
+                .obtain(Some(ms), "wrong@example.invalid", &never)
+                .is_err()
+        );
+        assert_eq!(
+            session.credential(Some(ms), EMAIL).unwrap().as_str(),
+            "sample-token"
+        );
+        session.simulate_sleep(Duration::from_secs(3601));
+        assert!(session.obtain(Some(ms), EMAIL, &never).is_err());
+        let declined = synthetic_session(ms, true, SESSION);
+        assert_eq!(
+            declined.obtain(Some(ms), EMAIL, &never).unwrap().as_str(),
+            "sample-token"
+        );
+        declined.simulate_sleep(Duration::from_secs(3601));
+        assert!(declined.obtain(Some(ms), EMAIL, &never).is_err());
+    }
+}
+
+#[test]
+fn both_providers_refresh_only_on_use_and_rotate_across_workers() {
+    for ms in [true, false] {
+        let session = synthetic_session(ms, true, INITIAL);
+        let another = session.clone();
+        let calls = Cell::new(0);
+        let fake = |req: HttpRequest| {
+            assert_eq!(
+                req.uri().to_string(),
+                if ms {
+                    "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+                } else {
+                    "https://oauth2.googleapis.com/token"
+                }
+            );
+            assert_eq!(req.method(), "POST");
+            assert!(req.uri().query().is_none());
+            assert!(!req.headers().contains_key("Authorization"));
+            let body: BTreeMap<_, _> = form_urlencoded::parse(req.body()).into_owned().collect();
+            assert_eq!(body["client_id"], if ms { AZURE } else { GOOGLE });
+            assert_eq!(
+                body.get("client_secret").map(String::as_str),
+                (!ms).then_some(SECRET)
+            );
+            assert_eq!(body["grant_type"], "refresh_token");
+            assert_eq!(
+                body["refresh_token"],
+                if calls.get() == 0 {
+                    "initial"
+                } else {
+                    "rotated"
+                }
+            );
+            assert_eq!(body.len(), if ms { 3 } else { 4 });
+            calls.set(calls.get() + 1);
+            // Google commonly omits a replacement. Keep the last known token then.
+            ok_response(if calls.get() == 1 { ROTATED } else { SESSION })
+        };
+        session.simulate_sleep(Duration::from_secs(3200));
+        assert_eq!(
+            session.obtain(Some(ms), EMAIL, &fake).unwrap().as_str(),
+            "sample-token"
+        );
+        session.simulate_sleep(Duration::from_secs(345));
+        assert!(session.obtain(Some(!ms), EMAIL, &fake).is_err());
+        assert!(
+            session
+                .obtain(Some(ms), "other@example.invalid", &fake)
+                .is_err()
+        );
+        assert_eq!(calls.get(), 0);
+        assert_eq!(
+            another.obtain(Some(ms), EMAIL, &fake).unwrap().as_str(),
+            "new-access"
+        );
+        assert_eq!(
+            session.obtain(Some(ms), EMAIL, &fake).unwrap().as_str(),
+            "new-access"
+        );
+        assert_eq!(calls.get(), 1);
+        for n in 2..=3 {
+            another.simulate_sleep(Duration::from_secs(5000));
+            assert_eq!(
+                session.obtain(Some(ms), EMAIL, &fake).unwrap().as_str(),
+                "sample-token"
+            );
+            assert_eq!(calls.get(), n);
+        }
+    }
+}
+
+#[test]
+fn malformed_or_revoked_renewals_stop_and_redact_errors() {
+    for response in [
+        br#"{"error":"invalid_grant","error_description":"private details"}"#.as_slice(),
+        br#"{"access_token":"private","refresh_token":"bad code","token_type":"Bearer","expires_in":3500}"#,
+        br#"{"access_token":"private","token_type":"Bearer","expires_in":0}"#,
+        br#"{"access_token":"private","token_type":"custom","expires_in":2500}"#,
+        br#"{"refresh_token":"bad"}"#,
+    ] {
+        let session = synthetic_session(false, true, INITIAL);
+        session.simulate_sleep(Duration::from_secs(3550));
+        let result = session.obtain(Some(false), EMAIL, &|_| ok_response(response));
+        assert_eq!(result.unwrap_err(), "Could not renew browser sign-in. Check your connection and choose Accounts → Reconnect.");
+        let again = session.obtain(Some(false), EMAIL, &|_: HttpRequest| -> io::Result<HttpResponse> { panic!("reused failed grant") });
+        assert!(again.unwrap_err().contains("Reconnect"));
+    }
+}
+
+#[test]
+fn simultaneous_workers_share_one_renewal() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let session = synthetic_session(true, true, INITIAL);
+    session.simulate_sleep(Duration::from_secs(3601));
+    let calls = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let worker = || {
+            let access = session
+                .obtain(Some(true), EMAIL, &|_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    ok_response(ROTATED)
+                })
+                .unwrap();
+            assert_eq!(access.as_str(), "new-access");
+        };
+        scope.spawn(worker);
+        scope.spawn(worker);
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

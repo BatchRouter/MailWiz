@@ -4,13 +4,14 @@
 
 mod callback;
 mod desktop;
+mod session;
 pub use desktop::read_google_desktop;
+pub use session::Session;
 
 use oauth2::{
     AuthType, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpRequest,
-    HttpResponse, PkceCodeChallenge, RedirectUrl, Scope, SyncHttpClient, TokenResponse, TokenUrl,
-    basic::{BasicClient, BasicTokenType},
-    url::Url,
+    HttpResponse, PkceCodeChallenge, RedirectUrl, Scope, SyncHttpClient, TokenUrl,
+    basic::BasicClient, url::Url,
 };
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, TcpListener};
@@ -71,6 +72,7 @@ pub fn valid_id(microsoft: bool, id: &str) -> bool {
         })
 }
 
+#[derive(Clone, Copy)]
 struct Registration<'a> {
     microsoft: bool,
     email: &'a str,
@@ -147,10 +149,19 @@ pub fn authorize(
     client_id: &str,
     google_secret: &str,
 ) -> Result<String, String> {
-    let registration = Registration::new(microsoft, email, client_id, google_secret)?;
+    Ok(open_browser(
+        Registration::new(microsoft, email, client_id, google_secret)?,
+        false,
+    )?
+    .access
+    .to_string())
+}
+
+fn open_browser(registration: Registration<'_>, renew: bool) -> Result<session::Grant, String> {
     let http = http_client()?;
     sign_in(
         registration,
+        renew,
         |url| {
             webbrowser::open(url.as_str())
                 .map_err(|_| "Open your default browser and try signing in again.".into())
@@ -195,29 +206,37 @@ fn exchange(client: &reqwest::blocking::Client, request: HttpRequest) -> io::Res
         .map_err(io::Error::other)
 }
 
+fn token_url(microsoft: bool) -> Result<TokenUrl, String> {
+    let url = if microsoft {
+        "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+    } else {
+        "https://oauth2.googleapis.com/token"
+    };
+    TokenUrl::new(url.into()).map_err(|_| EXCHANGE_FAILED.into())
+}
+
 fn sign_in(
     app: Registration<'_>,
+    renew: bool,
     launch: impl FnOnce(&Url) -> Result<(), String>,
     transport: &impl SyncHttpClient,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<session::Grant, String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .map_err(|_| "Could not start the local sign-in listener. Check your firewall.")?;
     let port = listener
         .local_addr()
         .map_err(|_| "Local sign-in failed.")?
         .port();
-    let (auth, token, host, scopes): (_, _, _, &[&str]) = if app.microsoft {
+    let (auth, host, scopes): (_, _, &[&str]) = if app.microsoft {
         (
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-            "https://login.microsoftonline.com/common/oauth2/v2.0/token",
             "localhost",
             &[IMAP, SMTP],
         )
     } else {
         (
             "https://accounts.google.com/o/oauth2/v2/auth",
-            "https://oauth2.googleapis.com/token",
             "127.0.0.1",
             &[GMAIL],
         )
@@ -225,7 +244,7 @@ fn sign_in(
     let authority = format!("{host}:{port}");
     let mut client = BasicClient::new(ClientId::new(app.id.to_owned()))
         .set_auth_uri(AuthUrl::new(auth.into()).map_err(|_| EXCHANGE_FAILED)?)
-        .set_token_uri(TokenUrl::new(token.into()).map_err(|_| EXCHANGE_FAILED)?)
+        .set_token_uri(token_url(app.microsoft)?)
         .set_auth_type(AuthType::RequestBody)
         .set_redirect_uri(
             RedirectUrl::new(format!("http://{authority}/")).map_err(|_| EXCHANGE_FAILED)?,
@@ -241,6 +260,14 @@ fn sign_in(
         .add_scopes(scopes.iter().map(|s| Scope::new((*s).to_string())));
     if app.microsoft {
         request = request.add_extra_param("response_mode", "query");
+        if renew {
+            request = request.add_scope(Scope::new("offline_access".into()));
+        }
+    } else if renew {
+        // With no on-disk grant, a fresh consent can be necessary on the next launch.
+        request = request
+            .add_extra_param("access_type", "offline")
+            .add_extra_param("prompt", "consent");
     } else {
         request = request.add_extra_param("access_type", "online");
     }
@@ -248,23 +275,13 @@ fn sign_in(
     launch(&url)?;
     let code: AuthorizationCode =
         callback::wait(listener, &authority, &state, app.microsoft, timeout)?;
+    let issued = session::Issued::now();
     let token = client
         .exchange_code(code)
         .set_pkce_verifier(verifier)
         .request(transport)
         .map_err(|_| EXCHANGE_FAILED)?;
-    let raw = token.access_token().secret();
-    if token.token_type() != &BasicTokenType::Bearer
-        || token
-            .expires_in()
-            .is_some_and(|lifetime| lifetime.is_zero())
-        || raw.is_empty()
-        || raw.len() > 8192
-        || !raw.bytes().all(|b| b.is_ascii_graphic())
-    {
-        return Err(EXCHANGE_FAILED.into());
-    }
-    Ok(raw.clone())
+    session::Grant::checked(token, issued, renew)
 }
 
 #[cfg(test)]

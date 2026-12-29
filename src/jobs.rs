@@ -3,7 +3,8 @@ use crate::{
     store::{Draft, Item},
 };
 use eframe::egui;
-use mailwiz_delivery::Account;
+use mailwiz_delivery::{Account, OutgoingFile};
+use mailwiz_signin::Session;
 use std::{
     io::Read,
     path::Path,
@@ -14,16 +15,31 @@ pub type Secret = Zeroizing<String>;
 pub type Output = Result<Change, String>;
 pub enum Change {
     Mail(Vec<Item>, usize),
-    SignedIn(Account, Secret, String, Vec<Item>, usize),
+    SignedIn(Account, Session, String, Vec<Item>, usize),
+    Attached(u64, OutgoingFile),
     Sent(Draft),
+    BeforeSmtp(Draft, String),
     Invite(String),
     Exported,
 }
 pub struct Job {
     pub name: String,
     pub rx: Receiver<Output>,
+    pub can_close: bool,
 }
 impl Job {
+    /// Closing the process may abandon a sign-in. No mail has been sent and
+    /// the profile is only updated when the UI accepts the worker result.
+    pub fn sign_in(
+        ctx: &egui::Context,
+        name: &str,
+        task: impl FnOnce() -> Output + Send + 'static,
+    ) -> Self {
+        Self {
+            can_close: true,
+            ..Self::start(ctx, name, task)
+        }
+    }
     pub fn start(
         ctx: &egui::Context,
         name: &str,
@@ -42,6 +58,7 @@ impl Job {
         Self {
             name: name.to_owned(),
             rx,
+            can_close: false,
         }
     }
 }
@@ -80,12 +97,22 @@ pub fn open(path: &Path) -> Output {
         0,
     ))
 }
-pub fn connect(a: Account, s: Secret, public_id: String) -> Output {
-    let (items, skipped) = fetch(&a, &s)?;
+fn credential(a: &Account, session: &Session) -> Result<Secret, String> {
+    // Reject a modified destination before a token can be read or refreshed.
+    a.validate()?;
+    session.credential(
+        a.oauth.then(|| *a == Account::browser(true, &a.email)),
+        &a.email,
+    )
+}
+pub fn connect(a: Account, s: Session, public_id: String) -> Output {
+    let auth = credential(&a, &s)?;
+    let (items, skipped) = fetch(&a, &auth)?;
     Ok(Change::SignedIn(a, s, public_id, items, skipped))
 }
-pub fn sync(a: Account, s: Secret) -> Output {
-    let (items, skipped) = fetch(&a, &s)?;
+pub fn sync(a: Account, s: Session) -> Output {
+    let auth = credential(&a, &s)?;
+    let (items, skipped) = fetch(&a, &auth)?;
     Ok(Change::Mail(items, skipped))
 }
 fn fetch(a: &Account, s: &str) -> Result<(Vec<Item>, usize), String> {
@@ -113,11 +140,17 @@ fn fetch(a: &Account, s: &str) -> Result<(Vec<Item>, usize), String> {
     }
     Ok((msgs, skipped))
 }
-pub fn send(a: Account, s: Secret, d: Draft) -> Output {
+pub fn send(a: Account, s: Session, d: Draft) -> Output {
     if a.email != d.from {
         return Err("Sender changed. Review the draft.".into());
     }
-    mailwiz_delivery::send_many(&a, &s, &d.to, &d.cc, &d.bcc, &d.subject, &d.body)?;
+    let auth = match credential(&a, &s) {
+        Ok(auth) => auth,
+        Err(reason) => return Ok(Change::BeforeSmtp(d, reason)),
+    };
+    mailwiz_delivery::send_with_files(
+        &a, &auth, &d.to, &d.cc, &d.bcc, &d.subject, &d.body, &d.files,
+    )?;
     Ok(Change::Sent(d))
 }
 pub fn calendar_export(path: &Path, data: String) -> Output {
@@ -138,6 +171,12 @@ pub fn calendar_export(path: &Path, data: String) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_can_abandon_a_login_but_not_an_ordinary_job() {
+        let ctx = egui::Context::default();
+        assert!(Job::sign_in(&ctx, "Sign in", || Err("Cancelled".into())).can_close);
+        assert!(!Job::start(&ctx, "Work", || Err("Failed".into())).can_close);
+    }
     #[test]
     fn directories_and_oversized_imports_are_rejected() {
         let dir = std::env::temp_dir();

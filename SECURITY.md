@@ -1,6 +1,6 @@
 # MailWiz security and privacy
 
-MailWiz 0.1.2 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
+MailWiz 0.1.3 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
 
 ## Opening mail
 
@@ -12,18 +12,30 @@ MailWiz 0.1.2 is a developer preview. Test with disposable accounts and copies o
 
 This isolates the MIME and HTML decoder within the application process. MailWiz is not an antivirus scanner or an operating-system virtual machine. Bugs in the runtime, platform font stack, TLS and protocol libraries, native calendar parser, UI, operating system or storage code are still possible. The limits reduce exposure to resource exhaustion. They cannot promise immunity from malicious mail. The app does not verify DKIM, SPF, S/MIME or OpenPGP, authenticate sender names or detect all phishing. Even copying text or following a link in another application may expose information.
 
+## Reply and file review
+
+An explicit Reply-To can redirect a reply. The guest supplies separate parsed addresses and display text. A single supported address is checked again by the host. Ambiguous or malformed reply targets require manual entry. Check the recipient even when a draft is prefilled. Cc and Bcc are never copied into a reply.
+
+Received attachment metadata cannot select a local file. Attaching a file uses an explicit picker and a bounded snapshot of its contents. An outgoing draft may contain sensitive bytes, including files selected on mounted shares. Review the name and size before sending. The Windows profile protects the snapshot with the same DPAPI envelope as the message. A filed Sent copy retains attachment details only.
+
 ## Submission recovery
 
-The desktop validates addresses and constructs the message locally before review. SMTP runs only after a separate confirmation. A durable Windows profile is saved with a pending marker before the worker starts. Losing the response, closing unexpectedly or failing to persist the final state leaves a conservative delivery check on restart. The marker is session-only on other platforms. SMTP has no transaction shared with the local profile, so verify delivery with the provider before retrying. Accepted messages awaiting local space have a filing action that never calls SMTP.
+The desktop validates addresses and constructs the message locally before review. SMTP runs only after a separate confirmation. The optional Undo send countdown is transient and starts at ten seconds by default. Leaving the composer, cancelling, or an interrupted countdown keeps the draft editable. There is no scheduled send on restart. A durable Windows profile is saved with a pending marker before the worker starts. Losing the response, closing unexpectedly or failing to persist the final state leaves a conservative delivery check on restart. The marker is session-only on other platforms. SMTP has no transaction shared with the local profile, so verify delivery with the provider before retrying. Accepted messages awaiting local space have a filing action that never calls SMTP.
 
 The host bounds the file read on the opened handle. A batch that would exceed 2,500 records, the 32 MiB search and calendar budget or the 56 MiB message storage budget is rejected before changing the local list. The serialized profile has a separate 80 MiB cap. Existing data remains available for local cleanup. These limits reduce resource pressure and do not bound total application memory.
 
 ## Server and local boundaries
 
-Provider access happens outside the decoder. Account setup uses local domain hints. Sign-in requires an explicit action. Optional timed inbox checks use already connected sessions while viewing mail. They stop after a failed check or a new connection. Browser OAuth uses PKCE and state with a loopback callback. The mail preview uses read-only IMAP commands, even when the provider requires broad permissions. There is no refresh-token store. A session can expire. SMTP submission needs a separate review action. TLS protects transport to a configured server, not end-to-end content. Only use mail servers you trust. A malicious configured server can see the credentials supplied to it.
+Provider access happens outside the decoder. Account setup uses local domain hints. Sign-in requires an explicit action. Optional timed inbox checks use already connected sessions while viewing mail. They stop after a failed check or a new connection. Browser OAuth uses PKCE and state with a loopback callback. The mail preview uses read-only IMAP commands, even when the provider requires broad permissions. Browser renewal is off by default. With explicit opt-in, a provider refresh token can be held in memory while connected. The application uses fixed token endpoints and replaces a rotated credential. It never writes the token to the profile. A session can expire. Closing MailWiz can abandon sign-in. Closing the browser alone may leave a pending request until timeout. SMTP submission needs a separate review action. TLS protects transport to a configured server, not end-to-end content. Only use mail servers you trust. A malicious configured server can see the credentials supplied to it.
 
 When you select a Google Desktop JSON file, MailWiz reads up to 64 KiB plus one byte for overflow detection. It accepts installed-app registrations with loopback redirects and fixed service metadata. It never uses an imported URL to authorize, exchange a token or deliver mail. Use a file you trust and protect the original separately. A manually supplied public ID can be saved with the connected account. Forget removes that ID. Application secrets and the original JSON stay outside the profile.
 
 Windows uses per-user DPAPI for the local snapshot. Credentials are excluded from serialization. No plaintext fallback is used if protection fails. Memory, crash dumps, clipboard, file exports, screenshots, OS backups and other software running under your login are outside this guarantee. The preview does not erase the provider's copy when you delete local mail.
+
+## December 2026 review
+
+The 0.1.3 audit covers the decoder interface, reply addressing, credential handling, file snapshots, send state and dependency lockfiles. The regression suites use synthetic input. They cannot establish real provider interoperability or replace an independent security assessment.
+
+The dependency scan flagged maintenance advisories for [chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543.html), [chrono-tz](https://rustsec.org/advisories/RUSTSEC-2026-0555.html), [zbus_names](https://rustsec.org/advisories/RUSTSEC-2026-0371.html), [zvariant](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) and [zvariant_derive](https://rustsec.org/advisories/RUSTSEC-2026-0372.html). No patched versions were listed at review time. Track the calendar and desktop dependency paths separately. Recheck all five lockfiles before a release.
 
 Review [research and hardening priorities](docs/research.md), [reader limits](docs/reader.md) and [provider setup](docs/providers.md) before connecting any account.

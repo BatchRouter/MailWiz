@@ -1,4 +1,4 @@
-//! User-scoped local snapshot. Credentials and executable content never enter it.
+//! User-scoped local snapshot. Excludes login credentials. Outgoing file copies remain inert data.
 use crate::{appearance::Appearance, sandbox::Letter};
 use anyhow::{Context, Result, ensure};
 use mailwiz_agenda::Agenda;
@@ -17,6 +17,7 @@ pub struct Draft {
     pub bcc: String,
     pub subject: String,
     pub body: String,
+    pub files: Vec<mailwiz_delivery::OutgoingFile>,
 }
 impl Draft {
     pub fn empty(&self) -> bool {
@@ -25,6 +26,7 @@ impl Draft {
             && self.bcc.is_empty()
             && self.subject.is_empty()
             && self.body.is_empty()
+            && self.files.is_empty()
     }
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -50,6 +52,35 @@ pub struct Item {
     storage_bytes: usize,
 }
 impl Item {
+    /// Never reconstruct a mailbox from an untrusted display label. Legacy
+    /// snapshots without a parsed sender require explicit recipient entry.
+    pub fn reply_address(&self) -> &str {
+        let address = if self.sent {
+            Some(self.data.to.as_str())
+        } else {
+            self.data
+                .reply_to
+                .as_deref()
+                .or(self.data.from_addr.as_deref())
+        };
+        address
+            .filter(|s| !s.contains([',', ';']) && mailwiz_delivery::validate_mailbox(s).is_ok())
+            .unwrap_or_default()
+    }
+    // Only the new, separately validated headers differ from the 0.1.2
+    // projection. Compare the entire old projection before upgrading a copy.
+    fn legacy_key(&mut self) -> String {
+        let d = &mut self.data;
+        let metadata = (
+            d.from_addr.take(),
+            d.reply_to.take(),
+            std::mem::take(&mut d.cc),
+        );
+        let payload =
+            Zeroizing::new(serde_json::to_vec(&(&self.account, &*d)).expect("serializable letter"));
+        (d.from_addr, d.reply_to, d.cc) = metadata;
+        format!("{:x}", Sha256::digest(&*payload))
+    }
     pub fn new(data: Letter, account: &str) -> Self {
         let payload =
             Zeroizing::new(serde_json::to_vec(&(account, &data)).expect("serializable letter"));
@@ -117,9 +148,10 @@ impl Item {
         })
     }
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub undo_seconds: u8,
     pub appearance: Appearance,
     pub agenda: Agenda,
     pub accounts: Vec<Account>,
@@ -130,6 +162,22 @@ pub struct Profile {
     pub submission: crate::submission::Submission,
     pub signature: String,
     pub saved: Vec<String>,
+}
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            undo_seconds: 10,
+            appearance: Appearance::default(),
+            agenda: Agenda::default(),
+            accounts: Vec::new(),
+            client_ids: Default::default(),
+            mail: Vec::new(),
+            draft: Draft::default(),
+            submission: Default::default(),
+            signature: String::new(),
+            saved: Vec::new(),
+        }
+    }
 }
 pub fn lock(path: &Path) -> Result<std::fs::File> {
     std::fs::create_dir_all(path.parent().context("Missing profile folder")?)?;
@@ -160,32 +208,64 @@ impl Profile {
         self.accounts.insert(0, account);
     }
     pub fn insert(&mut self, batch: Vec<Item>) -> Result<usize> {
+        self.insert_with_updates(batch).map(|(new, _)| new)
+    }
+    /// Return new rows and whether a previous preview's metadata was upgraded.
+    pub fn insert_with_updates(&mut self, batch: Vec<Item>) -> Result<(usize, bool)> {
         let mut seen: std::collections::HashSet<String> =
             self.mail.iter().map(|m| m.key.clone()).collect();
-        let mut additions: Vec<_> = batch
-            .into_iter()
-            .filter(|r| seen.insert(r.key.clone()))
+        let mut legacy: std::collections::HashMap<_, _> = self
+            .mail
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.sent && r.data.from_addr.is_none())
+            .map(|(i, r)| (r.key.as_str(), i))
             .collect();
+        let mut upgrades = std::collections::HashMap::new();
+        let mut additions = Vec::new();
+        for mut r in batch {
+            if !seen.insert(r.key.clone()) {
+                continue;
+            }
+            if !legacy.is_empty()
+                && !r.sent
+                && r.data.from_addr.is_some()
+                && let Some(i) = legacy.remove(r.legacy_key().as_str())
+            {
+                upgrades.insert(i, r);
+            } else {
+                additions.push(r);
+            }
+        }
         let count = additions.len();
+        let final_rows = || {
+            additions.iter().chain(
+                self.mail
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| upgrades.get(&i).unwrap_or(r)),
+            )
+        };
         ensure!(
             count + self.mail.len() <= 2500
-                && additions
-                    .iter()
-                    .chain(&self.mail)
+                && final_rows()
                     .map(|m| m.index.len() + m.data.calendar.len())
                     .sum::<usize>()
                     <= 32 * 1024 * 1024
-                && additions
-                    .iter()
-                    .chain(&self.mail)
-                    .map(Item::storage_cost)
-                    .sum::<usize>()
-                    <= 56 * 1024 * 1024,
+                && final_rows().map(Item::storage_cost).sum::<usize>() <= 56 * 1024 * 1024,
             "Local mailbox full. Remove unwanted messages to free space."
         );
+        let upgraded = !upgrades.is_empty();
+        for (i, new) in upgrades {
+            let item = &mut self.mail[i];
+            item.data = new.data;
+            item.key = new.key;
+            item.storage_bytes = new.storage_bytes;
+            item.index = new.index;
+        }
         additions.append(&mut self.mail);
         self.mail = additions;
-        Ok(count)
+        Ok((count, upgraded))
     }
     pub fn path() -> Option<PathBuf> {
         if !cfg!(windows) {
@@ -220,6 +300,10 @@ impl Profile {
         p.client_ids
             .retain(|email, id| addresses.get(email).is_some_and(|a| matches_client(a, id)));
         ensure!(p.mail.len() <= 2500, "Mailbox count exceeds limit");
+        mailwiz_delivery::validate_files(&p.draft.files).map_err(anyhow::Error::msg)?;
+        if !matches!(p.undo_seconds, 0 | 5 | 10 | 20 | 30) {
+            p.undo_seconds = 10;
+        }
         p.appearance.normalize();
         p.mail.iter_mut().for_each(Item::prepare);
         Ok(p)
@@ -295,6 +379,56 @@ fn protect(_data: &mut [u8], _encrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
 mod tests {
     use super::*;
     use crate::sandbox::Attachment;
+
+    #[test]
+    fn reply_targets_use_parsed_bare_addresses_only() {
+        let mut item = Item::new(
+            Letter {
+                from: "Fake <fake@example.invalid>".into(),
+                ..Default::default()
+            },
+            "",
+        );
+        assert!(item.reply_address().is_empty());
+        item.data.from_addr = Some("sender@example.invalid".into());
+        assert_eq!(item.reply_address(), "sender@example.invalid");
+        item.data.reply_to = Some("support@example.invalid".into());
+        assert_eq!(item.reply_address(), "support@example.invalid");
+        for bad in [
+            "",
+            "a@example.invalid,b@example.invalid",
+            "wrong",
+            "a@example.invalid\r\nCc: other@example.invalid",
+        ] {
+            item.data.reply_to = Some(bad.into());
+            assert!(item.reply_address().is_empty());
+        }
+        item.sent = true;
+        item.data.to = "customer@example.invalid".into();
+        assert_eq!(item.reply_address(), "customer@example.invalid");
+    }
+
+    #[test]
+    fn upgrading_decoded_headers_preserves_flags_and_does_not_duplicate_mail() {
+        let mut p = Profile::default();
+        let mut old = letter(5);
+        old.archived = true;
+        old.tag = "Keep".into();
+        let mut data = old.data.clone();
+        data.from_addr = Some("shipping@example.invalid".into());
+        data.reply_to = Some("team@example.invalid".into());
+        data.cc = "copy@example.invalid".into();
+        let current = Item::new(data, &old.account);
+        p.insert(vec![old]).unwrap();
+        assert_eq!(
+            p.insert_with_updates(vec![current.clone()]).unwrap(),
+            (0, true)
+        );
+        assert_eq!(p.insert_with_updates(vec![current]).unwrap(), (0, false));
+        assert_eq!(p.mail.len(), 1);
+        assert!(p.mail[0].archived && p.mail[0].tag == "Keep");
+        assert_eq!(p.mail[0].reply_address(), "team@example.invalid");
+    }
 
     const CAPACITY: usize = 2_500;
     const WORK: &str = "work@example.invalid";
@@ -544,6 +678,13 @@ mod tests {
             bcc: "private@example.invalid".into(),
             subject: "Till mötet".into(),
             body: "Synthetic draft line\n議事録".into(),
+            files: vec![
+                mailwiz_delivery::OutgoingFile::from_bytes(
+                    "fixture.txt",
+                    b"private file contents".to_vec(),
+                )
+                .unwrap(),
+            ],
         };
         p.insert(vec![letter(0), letter(1)])?;
         let key = p.mail[0].key.clone();
