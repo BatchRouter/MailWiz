@@ -1,0 +1,17 @@
+[package]
+name = "mailwiz-delivery"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded IMAP previews and explicit SMTP submission for MailWiz"
+license = "Apache-2.0"
+authors = ["BatchRouter"]
+publish = false
+
+[workspace]
+
+[dependencies]
+base64 = "0.22"
+lettre = { version = "0.11.27", default-features = false, features = ["builder", "smtp-transport", "native-tls"] }
+native-tls = "0.2.14"
+serde = { version = "1", features = ["derive"] }
+zeroize = "1"

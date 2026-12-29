@@ -1,0 +1,391 @@
+#![forbid(unsafe_code)]
+//! TLS-only delivery. These calls block. Run them on a worker with ephemeral credentials.
+
+mod inbox;
+
+use lettre::{
+    Address, Message, SmtpTransport, Transport,
+    message::header::ContentType,
+    transport::smtp::authentication::{Credentials, Mechanism},
+};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_MESSAGE: usize = 4 * 1024 * 1024;
+const MAX_BATCH: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Account {
+    pub email: String,
+    /// Leave empty to use the email address as the login.
+    pub username: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    /// Pass an access token for XOAUTH2. Other accounts use an app password.
+    pub oauth: bool,
+}
+
+impl Default for Account {
+    fn default() -> Self {
+        Self {
+            email: String::new(),
+            username: String::new(),
+            imap_host: String::new(),
+            imap_port: 993,
+            smtp_host: String::new(),
+            smtp_port: 465,
+            oauth: false,
+        }
+    }
+}
+
+/// A bounded snapshot of the latest 25 messages. MIME bytes remain untrusted.
+#[derive(Default)]
+pub struct Preview {
+    pub messages: Vec<Vec<u8>>,
+    pub skipped: usize,
+}
+
+fn login<'a>(account: &'a Account, secret: &str) -> Result<&'a str, String> {
+    let username = if account.username.is_empty() {
+        &account.email
+    } else {
+        &account.username
+    };
+    if username.trim().is_empty()
+        || username.len() > 512
+        || username.chars().any(char::is_control)
+        || secret.is_empty()
+        || secret.len() > 8192
+        || secret.chars().any(char::is_control)
+    {
+        return Err("Check the username and app password or access token.".into());
+    }
+    Ok(username)
+}
+
+fn check_host(host: &str, port: u16) -> Result<(), String> {
+    let valid = host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        });
+    if !valid || port == 0 {
+        return Err("Enter a server name without a URL, and a valid port.".into());
+    }
+    Ok(())
+}
+
+/// Fetch the most recent previews, newest first. Each message goes through the reader sandbox.
+pub fn fetch(account: &Account, secret: &str) -> Result<Vec<Vec<u8>>, String> {
+    Ok(fetch_with_stats(account, secret)?.messages)
+}
+
+/// Include the number of messages skipped due to size or mailbox changes.
+pub fn fetch_with_stats(account: &Account, secret: &str) -> Result<Preview, String> {
+    check_host(&account.imap_host, account.imap_port)?;
+    let user = login(account, secret)?;
+    inbox::fetch(account, user, secret)
+}
+
+fn mailbox(address: &str) -> Result<Address, String> {
+    if address.len() > 254 || address.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Enter one email address without a display name.".into());
+    }
+    address
+        .parse()
+        .map_err(|_| "Enter a valid email address.".into())
+}
+
+fn recipients(input: &str, required: bool) -> Result<Vec<Address>, String> {
+    if input.is_empty() && !required {
+        return Ok(Vec::new());
+    }
+    if input.len() > 32 * 1024 || input.chars().any(char::is_control) {
+        return Err("Enter a single line of comma-separated email addresses.".into());
+    }
+    input
+        .split(',')
+        .map(|value| mailbox(value.trim_matches(' ')))
+        .collect()
+}
+
+fn message(
+    from: &str,
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    subject: &str,
+    body: &str,
+) -> Result<Message, String> {
+    if subject.len() > 900 || subject.chars().any(char::is_control) {
+        return Err("Use a single subject line of up to 900 UTF-8 bytes.".into());
+    }
+    if body.len() > MAX_MESSAGE || body.contains('\0') {
+        return Err("Use plain text up to 4 MiB without null characters.".into());
+    }
+    let to = recipients(to, true)?;
+    let cc = recipients(cc, false)?;
+    let bcc = recipients(bcc, false)?;
+    if to.len() + cc.len() + bcc.len() > 100 {
+        return Err("Use up to 100 recipients in total.".into());
+    }
+    let mut builder = Message::builder().from(mailbox(from)?.into());
+    for address in to {
+        builder = builder.to(address.into());
+    }
+    for address in cc {
+        builder = builder.cc(address.into());
+    }
+    for address in bcc {
+        // Lettre adds these addresses to the SMTP envelope and removes the Bcc header.
+        builder = builder.bcc(address.into());
+    }
+    builder
+        .subject(subject)
+        .header(ContentType::TEXT_PLAIN)
+        .body(body.to_owned())
+        .map_err(|_| "Check the sender, recipient and message text.".into())
+}
+
+fn smtp_builder(
+    account: &Account,
+    secret: &str,
+) -> Result<lettre::transport::smtp::SmtpTransportBuilder, String> {
+    let host = &account.smtp_host;
+    check_host(host, account.smtp_port)?;
+    let user = login(account, secret)?;
+    let builder = match account.smtp_port {
+        465 => SmtpTransport::relay(host),
+        587 => SmtpTransport::starttls_relay(host),
+        _ => return Err("Use SMTP port 465 for TLS or 587 for required STARTTLS.".into()),
+    }
+    .map_err(|_| "Could not initialize SMTP TLS.")?;
+    let mechanisms = if account.oauth {
+        vec![Mechanism::Xoauth2]
+    } else {
+        // Lettre chooses one advertised mechanism before sending a credential.
+        vec![Mechanism::Plain, Mechanism::Login]
+    };
+    Ok(builder
+        .timeout(Some(TIMEOUT))
+        .authentication(mechanisms)
+        .credentials(Credentials::new(user.to_owned(), secret.to_owned())))
+}
+
+/// Submit one plain-text message. An interrupted submission can have an unknown outcome.
+/// Check the provider before retrying to avoid duplicate deliveries.
+pub fn send(
+    account: &Account,
+    secret: &str,
+    to: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(), String> {
+    mailbox(to)?;
+    send_many(account, secret, to, "", "", subject, body)
+}
+
+/// Submit one message to up to 100 comma-separated bare addresses across To, Cc and Bcc.
+/// At least one To address is required. The envelope includes Bcc, the wire headers omit it.
+pub fn send_many(
+    account: &Account,
+    secret: &str,
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(), String> {
+    let mail = message(&account.email, to, cc, bcc, subject, body)?;
+    let transport = smtp_builder(account, secret)?.build();
+    transport.send(&mail).map_err(|error| {
+        if error.is_tls() {
+            "SMTP TLS failed. Check the server name, certificate and port."
+        } else if error.is_transient() || error.is_permanent() {
+            "SMTP rejected this request. Check the account and recipient."
+        } else {
+            "Could not confirm submission. Check delivery before retrying."
+        }
+        .to_owned()
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const FROM: &str = "demo@example.invalid";
+    const TO: &str = "reader@example.invalid";
+
+    #[test]
+    fn passwords_and_server_names_reject_command_or_endpoint_injection() {
+        let account = Account {
+            email: FROM.into(),
+            ..Default::default()
+        };
+        assert_eq!(login(&account, "demo").unwrap(), FROM);
+        for secret in ["", "bad\r\nM NOOP", "abc\x01extra", &"X".repeat(8193)] {
+            assert!(login(&account, secret).is_err());
+        }
+        for host in [
+            "imap://example.invalid",
+            "host:443",
+            "imap\r\n",
+            "a..b",
+            "-x",
+            "user@host",
+        ] {
+            assert!(check_host(host, 993).is_err());
+        }
+        assert!(check_host("imap.example.invalid", 993).is_ok());
+        assert!(check_host("imap.example.invalid", 0).is_err());
+    }
+
+    #[test]
+    fn submission_rejects_header_and_envelope_injection_before_dialing() {
+        for text in [
+            "a@example.invalid\r\nBcc: other@example.invalid",
+            "a@b\0",
+            "x\u{85}y",
+        ] {
+            assert!(message(FROM, TO, text, "", "", "").is_err());
+            assert!(message(FROM, TO, "", text, "", "").is_err());
+            assert!(message(FROM, TO, "", "", text, "").is_err());
+            assert!(message(text, TO, "", "", "", "").is_err());
+        }
+        assert!(message(FROM, TO, "", "", "subject", &"a".repeat(MAX_MESSAGE + 1)).is_err());
+        assert!(message(FROM, TO, "", "", "", "body\0").is_err());
+    }
+
+    #[test]
+    fn recipients_require_one_to_and_a_bounded_address_list() {
+        for invalid in [
+            "",
+            " ",
+            "name <reader@example.invalid>",
+            "wrong",
+            ",",
+            "x@a.test,",
+            "a@b.test,,d@test.invalid",
+        ] {
+            assert!(message(FROM, invalid, TO, TO, "Subject", "").is_err());
+        }
+        let many = vec![TO; 100].join(",");
+        assert!(message(FROM, &many, "", "", "Hello", "Hi").is_ok());
+        assert!(message(FROM, &many, "", TO, "Hello", "Hi").is_err());
+    }
+
+    #[test]
+    fn bcc_stays_in_the_envelope_and_out_of_wire_headers() {
+        let msg = message(
+            FROM,
+            "a@example.invalid, b@example.invalid",
+            "c@example.invalid, d@example.invalid",
+            "blind@example.invalid, private@example.invalid",
+            "Reiseplan – 確認",
+            "Hello\r\n.<b>Plain text</b>\r\n",
+        )
+        .unwrap();
+        let mut envelope: Vec<String> = msg
+            .envelope()
+            .to()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        envelope.sort();
+        assert_eq!(
+            envelope,
+            ["a", "b", "blind", "c", "d", "private"].map(|s| format!("{s}@example.invalid"))
+        );
+        let wire = String::from_utf8(msg.formatted())
+            .unwrap()
+            .to_ascii_lowercase();
+        let (headers, _) = wire.split_once("\r\n\r\n").unwrap();
+        for public in ["a", "b", "c", "d"] {
+            assert!(headers.contains(&format!("{public}@example.invalid")));
+        }
+        for hidden in ["bcc:", "blind@example.invalid", "private@example.invalid"] {
+            assert!(!headers.contains(hidden));
+        }
+        assert!(headers.contains("content-type: text/plain"));
+    }
+
+    #[test]
+    fn credentials_and_custom_tls_settings_stay_off_the_wire_for_unsafe_ports() {
+        let mut account = Account {
+            email: FROM.into(),
+            smtp_host: "smtp.example.invalid".into(),
+            ..Default::default()
+        };
+        for port in [25, 0, 2525] {
+            account.smtp_port = port;
+            assert!(smtp_builder(&account, "fake").is_err());
+        }
+        for port in [465, 587] {
+            for oauth in [false, true] {
+                account.smtp_port = port;
+                account.oauth = oauth;
+                // Builder validation only. The transport is dropped before opening any socket.
+                assert!(smtp_builder(&account, "fake").is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn refusing_starttls_stops_submission_before_authentication() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        // An in-process listener on a disposable port. Only synthetic data.
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let account = Account {
+            email: FROM.into(),
+            smtp_host: "127.0.0.1".into(),
+            smtp_port: 587,
+            ..Default::default()
+        };
+        let transport = smtp_builder(&account, "synthetic-only")
+            .unwrap()
+            .port(server.local_addr().unwrap().port())
+            .timeout(Some(Duration::from_secs(3)))
+            .build();
+        let peer = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            socket.write_all(b"220 example.invalid ESMTP\r\n").unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("EHLO "));
+            socket
+                .write_all(b"250-example.invalid\r\n250 AUTH PLAIN LOGIN\r\n")
+                .unwrap();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or_default() == 0 {
+                    break;
+                }
+                match line.as_str() {
+                    "QUIT\r\n" => break,
+                    "STARTTLS\r\n" => socket.write_all(b"454 TLS unavailable\r\n").unwrap(),
+                    _ => panic!("unexpected command after TLS refusal"),
+                }
+            }
+        });
+        let mail = message(FROM, TO, "", "", "Synthetic", "Preview").unwrap();
+        assert!(transport.send(&mail).is_err());
+        peer.join().unwrap();
+    }
+}

@@ -1,0 +1,33 @@
+# BuildWiz v1.8.2. Keep the application ID and Windows upgrade GUID stable.
+name = "MailWiz"
+id = "com.batchrouter.MailWiz"
+publisher = "BatchRouter <hello@batchrouter.com>"
+publisher-url = "https://batchrouter.com"
+summary = "Read email and plan your calendar"
+description = """
+Read email in a native, text-first inbox. Open saved messages offline,
+connect multiple mail accounts and keep a local calendar."""
+git-libraries = ["BatchRouter/CoreWiz", "BatchRouter/DesignWiz"]
+archives = "MailWiz-{system}"
+preview = true
+more-jobs = true
+
+[linux]
+categories = "Office;Email;Calendar;"
+build = ["libssl-dev"]
+section = "mail"
+
+[windows]
+id = "766315B9-7ADB-4F10-9F03-C6D558F0F8C4"
+
+# Include the libraries embedded in the separate WebAssembly decoder in the notices.
+[own]
+linux = ["python3 scripts/pack.py build {system}"]
+macos = ["python3 scripts/pack.py build {system}"]
+windows = ["python3 scripts/pack.py build {system}"]
+universal = ["python3 scripts/pack.py universal"]
+
+[test]
+linux = ["python3 scripts/pack.py test"]
+macos = ["python3 scripts/pack.py test"]
+windows = ["python3 scripts/pack.py test"]

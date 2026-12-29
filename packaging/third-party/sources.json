@@ -1,0 +1,25 @@
+{
+  "wasmi-labs/wasmi": [
+    {
+      "revisions": [
+        "73043945031ca07ab283bcad9d0d45c0c01cb4c7"
+      ],
+      "files": {
+        "LICENSE-APACHE": "wasmi-license-apache.txt",
+        "LICENSE-MIT": "wasmi-license-mit.txt"
+      }
+    }
+  ],
+  "bytecodealliance/wasm-tools": [
+    {
+      "revisions": [
+        "e66235859a6ec0502bf6f9dcc358953eda4cafcc"
+      ],
+      "files": {
+        "LICENSE-APACHE": "wasm-tools-license-apache.txt",
+        "LICENSE-Apache-2.0_WITH_LLVM-exception": "wasm-tools-license-apache-2.0_with_llvm-exception.txt",
+        "LICENSE-MIT": "wasm-tools-license-mit.txt"
+      }
+    }
+  ]
+}

@@ -1,0 +1,549 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod accounts;
+mod appearance;
+#[cfg(debug_assertions)]
+mod captures;
+mod demo;
+mod forms;
+mod jobs;
+mod read;
+mod refresh;
+mod sandbox;
+mod store;
+mod ui;
+use eframe::egui::{self, Key};
+use jobs::{Change, Job, Secret};
+use mailwiz_delivery::Account;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use store::{Draft, Item, Profile};
+
+use wiz_ui::{Button, Icon};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum View {
+    #[default]
+    Inbox,
+    Calendar,
+    Compose,
+    Accounts,
+    Appearance,
+}
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Folder {
+    #[default]
+    Inbox,
+    Starred,
+    Snoozed,
+    Sent,
+    Archive,
+    Trash,
+    All,
+}
+impl Folder {
+    fn accepts(self, m: &Item, now: i64) -> bool {
+        if m.trash {
+            return self == Self::Trash;
+        }
+        match self {
+            Self::Inbox => !m.sent && !m.archived && m.snooze <= now,
+            Self::Starred => m.starred,
+            Self::Snoozed => m.snooze > now,
+            Self::Sent => m.sent,
+            Self::Archive => m.archived,
+            Self::All => true,
+            Self::Trash => false,
+        }
+    }
+}
+#[derive(Default)]
+struct Login {
+    provider: usize,
+    account: Account,
+    secret: Secret,
+    client_id: String,
+    client_secret: Secret,
+    browser: bool,
+}
+#[derive(Default, Clone, PartialEq)]
+enum Confirm {
+    #[default]
+    None,
+    Send,
+    Delete(String),
+    Discard,
+    Remove(usize),
+}
+struct Desk {
+    p: Profile,
+    path: Option<PathBuf>,
+    demo: bool,
+    mark: egui::TextureHandle,
+    view: View,
+    folder: Folder,
+    account: Option<String>,
+    login: Login,
+    sessions: HashMap<String, Secret>,
+    query: String,
+    attached: bool,
+    oldest: bool,
+    focus_search: bool,
+    selected: Option<usize>,
+    full: bool,
+    job: Option<Job>,
+    refresh: Option<refresh::Refresh>,
+    notice: String,
+    dirty: Option<Instant>,
+    save_error: bool,
+    confirm: Confirm,
+    cc: bool,
+    body_query: String,
+    search_body: bool,
+    original_profile_failed: bool,
+    quit_unsaved: bool,
+    _lock: Option<std::fs::File>,
+}
+fn t(sv: bool, en: &'static str, sw: &'static str) -> &'static str {
+    if sv { sw } else { en }
+}
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+impl Desk {
+    fn new(ctx: &egui::Context, demo: bool, view: View) -> Self {
+        let path = if demo { None } else { Profile::path() };
+        let lock = path.as_deref().map(store::lock).transpose();
+        let loaded = if lock.is_ok() {
+            path.as_deref().map(Profile::load).transpose()
+        } else {
+            Err(anyhow::anyhow!("Profile in use"))
+        };
+        let failed = loaded.is_err();
+        let p = if demo {
+            demo::load()
+        } else {
+            loaded.ok().flatten().unwrap_or_default()
+        };
+        let selected = (!p.mail.is_empty()).then_some(0);
+        p.appearance.apply(ctx);
+        let image =
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/mailwiz.png")).unwrap();
+        let mark = ctx.load_texture(
+            "mailwiz",
+            egui::ColorImage::from_rgba_unmultiplied(
+                [image.width as usize, image.height as usize],
+                &image.rgba,
+            ),
+            Default::default(),
+        );
+        Self {
+            p,
+            path,
+            demo,
+            mark,
+            view,
+            folder: Folder::Inbox,
+            account: None,
+            login: Login::default(),
+            sessions: Default::default(),
+            query: String::new(),
+            attached: false,
+            oldest: false,
+            focus_search: false,
+            selected,
+            full: false,
+            job: None,
+            refresh: None,
+            notice: String::new(),
+            dirty: None,
+            save_error: false,
+            confirm: Confirm::None,
+            cc: false,
+            body_query: String::new(),
+            search_body: false,
+            original_profile_failed: failed,
+            quit_unsaved: false,
+            _lock: lock.ok().flatten(),
+        }
+    }
+    fn dirty(&mut self) {
+        self.dirty = Some(Instant::now());
+    }
+    fn flush(&mut self) {
+        if self.dirty.take().is_none() || self.original_profile_failed {
+            return;
+        }
+        if let Some(path) = &self.path {
+            self.save_error = self.p.save(path).is_err();
+            if self.save_error {
+                self.dirty = Some(Instant::now())
+            }
+        }
+    }
+    fn go(&mut self, v: View) {
+        self.view = v;
+        self.confirm = Confirm::None;
+        self.full = false;
+        if v != View::Accounts {
+            self.login = Login::default()
+        }
+        if v == View::Compose && self.p.draft.empty() && self.p.draft.from.is_empty() {
+            self.p.draft.from = self.account.clone().unwrap_or_default()
+        }
+    }
+    fn folder(&mut self, f: Folder) {
+        self.go(View::Inbox);
+        self.folder = f;
+        self.query.clear();
+        self.attached = false;
+        self.selected = None;
+        self.search_body = false;
+    }
+    fn select(&mut self, i: usize) {
+        self.confirm = Confirm::None;
+        self.selected = Some(i);
+        self.full = true;
+        self.search_body = false;
+        self.body_query.clear();
+        if !self.p.mail[i].read {
+            self.p.mail[i].read = true;
+            self.dirty();
+        }
+    }
+    fn reply(&mut self, i: usize, forward: bool) {
+        if !self.p.draft.empty() {
+            self.go(View::Compose);
+            self.notice = "Finish or discard your draft first.".into();
+            return;
+        }
+        let item = &self.p.mail[i];
+        let d = &item.data;
+        let sender = d
+            .from
+            .rsplit_once('<')
+            .map_or(d.from.as_str(), |(_, s)| s.trim_end_matches('>'));
+        let addr = if forward
+            || d.from.contains([',', ';'])
+            || d.from.matches('@').count() != 1
+            || sender.contains([',', ';'])
+            || sender.matches('@').count() != 1
+        {
+            String::new()
+        } else {
+            sender.to_string()
+        };
+        let prefix = if forward {
+            "Fwd: "
+        } else if d.subject.to_lowercase().starts_with("re:") {
+            ""
+        } else {
+            "Re: "
+        };
+        let quoted = if d.body.len() > 48_000 || d.body.lines().count() > 500 {
+            self.notice = "Long original omitted. Review your reply before sending.".into();
+            String::new()
+        } else {
+            d.body
+                .lines()
+                .map(|s| format!("> {s}\n"))
+                .collect::<String>()
+        };
+        self.p.draft = Draft {
+            from: item.account.clone(),
+            to: addr,
+            subject: format!("{prefix}{}", d.subject),
+            body: format!("\n\n{} · {}\n{}", d.from, d.date, quoted),
+            ..Default::default()
+        };
+        self.go(View::Compose);
+        self.dirty();
+    }
+    fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.job.is_none() {
+            self.job = Some(Job::start(ctx, "Reading local file…", move || {
+                jobs::open(&path)
+            }));
+        }
+    }
+    fn choose(&mut self, ctx: &egui::Context) {
+        if self.job.is_none()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("Mail & calendar", &["eml", "emlx", "mbox", "ics"])
+                .pick_file()
+        {
+            self.open(ctx, path)
+        }
+    }
+    fn import(&mut self, ics: &str) {
+        match self.p.agenda.import_localized(ics, self.p.appearance.sv) {
+            Ok(n) => {
+                self.notice = format!("{n} new events");
+                self.go(View::Calendar);
+                self.dirty();
+            }
+            Err(e) => self.notice = e,
+        }
+    }
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.job else { return };
+        let result = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(250));
+                return;
+            }
+            Err(_) => Err("Task stopped unexpectedly".into()),
+        };
+        self.job = None;
+        if let Some(plan) = self.refresh.take() {
+            self.refreshed(ctx, plan, result);
+            return;
+        }
+        match result {
+            Err(e) => self.notice = e,
+            Ok(Change::Mail(batch, skipped)) => {
+                let account = batch.first().map(|m| m.account.clone());
+                match self.p.insert(batch) {
+                    Ok(n) => {
+                        self.notice = format!("{n} new messages · {skipped} skipped");
+                        if n > 0 {
+                            self.folder(Folder::Inbox);
+                            self.account = account;
+                            self.dirty();
+                        }
+                    }
+                    Err(e) => self.notice = e.to_string(),
+                }
+            }
+            Ok(Change::SignedIn(a, s, batch, skipped)) => {
+                self.sessions.insert(a.email.clone(), s);
+                self.account = Some(a.email.clone());
+                self.p.accounts.retain(|v| v.email != a.email);
+                self.p.accounts.insert(0, a);
+                self.folder(Folder::Inbox);
+                self.selected = None;
+                self.notice = match self.p.insert(batch) {
+                    Ok(n) => format!("{n} new messages · {skipped} skipped"),
+                    Err(e) => e.to_string(),
+                };
+                self.dirty();
+            }
+            Ok(Change::Sent(d)) => {
+                let same = self.p.draft == d;
+                let msg = sandbox::Letter {
+                    from: d.from.clone(),
+                    to: d.to,
+                    subject: d.subject,
+                    body: d.body,
+                    date: chrono::Local::now().to_rfc3339(),
+                    ..Default::default()
+                };
+                let mut item = Item::new(msg, &d.from);
+                item.sent = true;
+                item.cc = d.cc;
+                item.bcc = d.bcc;
+                item.read = true;
+                let saved = self.p.insert(vec![item]).is_ok();
+                self.notice = if saved {
+                    "Submitted to SMTP. Copy saved locally."
+                } else {
+                    "Already submitted. Mailbox full. Draft retained, do not resend."
+                }
+                .into();
+                if same && saved {
+                    self.p.draft = Draft::default();
+                }
+                self.folder(Folder::Sent);
+                self.account = Some(d.from);
+                self.dirty();
+            }
+            Ok(Change::Invite(data)) => self.import(&data),
+            Ok(Change::Exported) => self.notice = "Calendar exported.".into(),
+        }
+    }
+    fn shortcut(&mut self, ui: &mut egui::Ui) {
+        let pressed = |k| ui.input(|i| i.modifiers.command && i.key_pressed(k));
+        if pressed(Key::Comma) {
+            self.go(View::Appearance)
+        } else if self.view != View::Appearance {
+            if pressed(Key::O) {
+                self.choose(ui.ctx())
+            } else if pressed(Key::N) {
+                self.go(View::Compose)
+            } else if pressed(Key::F) {
+                self.go(View::Inbox);
+                self.focus_search = true
+            } else if pressed(Key::R)
+                && self.view == View::Inbox
+                && let Some(i) = self.selected
+            {
+                self.reply(i, false)
+            } else if pressed(Key::Num1) {
+                self.go(View::Inbox)
+            } else if pressed(Key::Num2) {
+                self.go(View::Calendar)
+            }
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape))
+            && !(self.view == View::Appearance && ui.ctx().egui_wants_keyboard_input())
+        {
+            if self.confirm != Confirm::None {
+                self.confirm = Confirm::None
+            } else if self.search_body {
+                self.search_body = false
+            } else if self.view != View::Inbox || self.full {
+                self.go(View::Inbox)
+            } else {
+                self.query.clear()
+            }
+        }
+    }
+}
+impl eframe::App for Desk {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.p.appearance.apply(ui.ctx());
+        let ctx = ui.ctx().clone();
+        self.poll(&ctx);
+        self.shortcut(ui);
+        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+        {
+            self.open(&ctx, path)
+        }
+        wiz_ui::window::edges(ui);
+        self.header(ui);
+        self.status(ui);
+        match self.view {
+            View::Inbox => self.inbox(ui),
+            View::Calendar => self.calendar(ui),
+            View::Compose => self.compose(ui),
+            View::Accounts => self.accounts(ui),
+            View::Appearance => {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    let was = self.p.appearance.clone();
+                    self.p.appearance.show(ui);
+                    if self.p.appearance != was {
+                        self.dirty();
+                        ctx.request_repaint();
+                    }
+                });
+            }
+        }
+        #[cfg(debug_assertions)]
+        if self.demo {
+            captures::step(self, &ctx);
+        }
+        if !self.save_error
+            && self
+                .dirty
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(2))
+        {
+            self.flush()
+        }
+        if self.dirty.is_some() {
+            ctx.request_repaint_after(Duration::from_secs(1))
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.flush();
+            if self.save_error && !self.quit_unsaved {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            if self.job.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.notice = "Wait for the current operation before closing.".into();
+            }
+        }
+    }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.flush()
+    }
+}
+fn self_check() -> anyhow::Result<()> {
+    let p = demo::load();
+    anyhow::ensure!(p.mail.len() == 8, "Reader fixtures failed");
+    let mut cal = mailwiz_agenda::Agenda::default();
+    let event = &p.mail[2].data.calendar;
+    anyhow::ensure!(cal.import(event).ok() == Some(1), "Calendar fixture failed");
+    anyhow::ensure!(
+        p.mail[3].data.attachments.len() == 1 && !p.mail[4].data.body.contains("example.invalid"),
+        "Passive reader check failed"
+    );
+    Ok(())
+}
+fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    if flag("--version") || flag("-V") {
+        println!("mailwiz {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if flag("--self-check") {
+        if let Err(e) = self_check() {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        println!("MailWiz checks passed");
+        return;
+    }
+    let demo = flag("--demo") || std::env::var("MAILWIZ_DEMO").as_deref() == Ok("1");
+    let view = if flag("--calendar") {
+        View::Calendar
+    } else if flag("--settings") {
+        View::Appearance
+    } else {
+        View::Inbox
+    };
+    let file = args
+        .first()
+        .filter(|s| !s.to_string_lossy().starts_with('-'))
+        .map(PathBuf::from);
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/mailwiz.png")).unwrap();
+    let opts = eframe::NativeOptions {
+        viewport: wiz_ui::frameless(egui::ViewportBuilder::default())
+            .with_inner_size([1230., 770.])
+            .with_min_inner_size([610., 440.])
+            .with_title("MailWiz")
+            .with_app_id("com.batchrouter.MailWiz")
+            .with_icon(icon),
+        centered: true,
+        ..Default::default()
+    };
+    if wiz_ui::start::run(
+        "MailWiz",
+        opts,
+        Box::new(move |cc| {
+            let mut app = Desk::new(&cc.egui_ctx, demo, view);
+            if let Some(path) = file
+                && !demo
+            {
+                app.open(&cc.egui_ctx, path)
+            }
+            Ok(Box::new(app))
+        }),
+    )
+    .is_err()
+    {
+        std::process::exit(1)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn selfcheck() {
+        self_check().unwrap()
+    }
+    #[test]
+    fn folders_are_local() {
+        let mut m = Item::default();
+        assert!(Folder::Inbox.accepts(&m, 5));
+        m.snooze = 10;
+        assert!(!Folder::Inbox.accepts(&m, 5));
+        assert!(Folder::Snoozed.accepts(&m, 5));
+        m.trash = true;
+        assert!(!Folder::All.accepts(&m, 11));
+        assert!(Folder::Trash.accepts(&m, 11));
+    }
+}
