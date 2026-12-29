@@ -30,7 +30,9 @@ pub struct Job {
 }
 impl Job {
     /// Closing the process may abandon a sign-in. No mail has been sent and
-    /// the profile is only updated when the UI accepts the worker result.
+    /// the mailbox profile changes only after the UI accepts the result. A
+    /// saved browser grant can already have been consumed or replaced in the
+    /// OS vault. Interrupted renewal can require fresh interactive sign-in.
     pub fn sign_in(
         ctx: &egui::Context,
         name: &str,

@@ -180,7 +180,7 @@ impl Session {
         self.obtain_with(provider, address, transport, || Ok(()))
     }
 
-    fn obtain_with(
+    pub(super) fn obtain_with(
         &self,
         provider: Option<bool>,
         address: &str,

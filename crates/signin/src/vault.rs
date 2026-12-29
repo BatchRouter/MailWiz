@@ -2,8 +2,8 @@
 //! The caller owns OS authentication, preset binding and atomic deletion or replacement.
 //! There is no filesystem access, arbitrary endpoint or automatic browser fallback here.
 use super::{
-    Browser, Credentials, MISMATCH, RECONNECT, Registration, Renewal, Secret, Session,
-    SyncHttpClient, https, valid,
+    Credentials, MISMATCH, RECONNECT, Registration, Renewal, Secret, Session, SyncHttpClient,
+    https, valid,
 };
 use crate::{GOOGLE_SECRET, validate_email};
 use std::sync::OnceLock;
@@ -159,7 +159,7 @@ impl Session {
         Self::restore(microsoft, email, public_id, bytes, &https)
     }
 
-    fn restore(
+    pub(crate) fn restore(
         microsoft: Option<bool>,
         email: &str,
         public_id: &str,
