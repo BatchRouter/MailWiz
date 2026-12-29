@@ -214,10 +214,13 @@ fn headless_views_fit_at_both_widths() {
         });
         assert!(!output.shapes.is_empty());
         for shape in &output.shapes {
-            if let egui::Shape::Text(t) = &shape.shape {
+            if let egui::Shape::Text(t) = &shape.shape
+                && !t.galley.text().is_empty()
+            {
                 assert!(
                     t.visual_bounding_rect().right() <= width + 1.,
-                    "clipped text at {width}: {:?}",
+                    "clipped text at {width}: {} {:?}",
+                    t.galley.text(),
                     t.visual_bounding_rect()
                 );
             }
@@ -301,7 +304,9 @@ fn review_validates_entire_batch_against_existing_capacity() {
     let mut agenda = Agenda::default();
     for index in 0..MAX_EVENTS - 1 {
         agenda.events.push(Event {
+            origin: None,
             uid: format!("e-{index}"),
+            completed: None,
             title: format!("Event {index}"),
             place: String::new(),
             start: When::Date(day("2030-01-01")),
@@ -355,7 +360,9 @@ fn review_displays_local_dates_places_and_safe_plain_text() {
             )),
             ..Default::default()
         };
-        let output = ctx.run_ui(input, |ui| agenda.show(ui, sv));
+        let output = ctx.run_ui(input, |ui| {
+            agenda.show(ui, sv);
+        });
         let mut rendered = String::new();
         for shape in &output.shapes {
             if let egui::Shape::Text(t) = &shape.shape {
@@ -389,4 +396,262 @@ fn review_displays_local_dates_places_and_safe_plain_text() {
         assert!(output.platform_output.commands.is_empty());
         assert!(agenda.reviewing() && agenda.is_empty());
     }
+}
+
+fn task(fields: &str) -> String {
+    calendar(fields).replace("VEVENT", "VTODO")
+}
+
+#[test]
+fn monthly_series_stays_on_the_original_day_and_exports_independent_copies() {
+    let source = calendar(
+        "UID:repeat\nDTSTART;VALUE=DATE:20280131\nDTEND;VALUE=DATE:20280202\nRRULE:FREQ=MONTHLY;COUNT=4\nEXDATE;VALUE=DATE:20280531\nSUMMARY:Close",
+    );
+    let mut agenda = Agenda::default();
+    assert_eq!(agenda.review(&source, false), Ok(3));
+    assert!(agenda.is_empty());
+    assert!(!agenda.export().contains("Close"));
+    agenda.cancel_review();
+    assert_eq!(agenda.import(&source), Ok(3));
+    for (event, expected) in agenda
+        .events
+        .iter()
+        .zip(["2028-01-31", "2028-03-31", "2028-07-31"])
+    {
+        let start = day(expected);
+        assert_eq!(event.first_day(), start);
+        assert_eq!(event.last_day(), start.succ_opt().unwrap());
+    }
+    assert_eq!(agenda.import(&source), Ok(0));
+    let export = agenda.export();
+    assert_eq!(export.matches("BEGIN:VEVENT").count(), 3);
+    assert!(!export.contains("RRULE") && !export.contains("EXDATE"));
+    let mut copy = Agenda::default();
+    assert_eq!(copy.import(&export), Ok(3));
+    assert_eq!(
+        copy.events
+            .iter()
+            .map(|e| &e.uid)
+            .collect::<HashSet<_>>()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn weekly_count_includes_first_day_and_preserves_utc_duration() {
+    let source = calendar(
+        "DTSTART:20291231T230000Z\nDTEND:20300101T010000Z\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;COUNT=3\nEXDATE:20291231T230000Z,20300128T230000Z",
+    );
+    let mut agenda = Agenda::default();
+    assert_eq!(agenda.import(&source), Ok(1));
+    let export = agenda.export();
+    assert!(export.contains("DTSTART:20300114T230000Z"));
+    assert!(export.contains("DTEND:20300115T010000Z"));
+}
+
+#[test]
+fn finite_rules_and_year_overflow_are_transactional() {
+    let first = calendar("DTSTART:20280101\nSUMMARY:Safe");
+    let mut agenda = Agenda::default();
+    for invalid in [
+        "DTSTART:99991231\nRRULE:FREQ=DAILY;COUNT=2",
+        "DTSTART:99991230\nDTEND:99991231\nRRULE:FREQ=DAILY;COUNT=2",
+        "DTSTART:20280101\nRRULE:FREQ=MONTHLY;COUNT=367",
+        "DTSTART:20280101\nRRULE:FREQ=YEARLY;COUNT=0",
+        "DTSTART:20280101\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=5",
+        "DTSTART:20280101\nRRULE:FREQ=DAILY;COUNT=1;COUNT=2",
+        "DTSTART:20280101\nRRULE:FREQ=DAILY;COUNT=1;INTERVAL=0",
+        "DTSTART:20280101\nRRULE:FREQ=DAILY;COUNT=1;BYDAY=MO",
+        "DTSTART:20280101\nRRULE:FREQ=DAILY;COUNT=1\nEXDATE:20280101T000000",
+        "DTSTART:20280101\nRRULE:FREQ=DAILY;COUNT=1\nRECURRENCE-ID:20280101",
+        "DTSTART;TZID=Europe/Stockholm:20280403T100000\nRRULE:FREQ=WEEKLY;COUNT=4",
+    ] {
+        assert!(
+            agenda
+                .review(&(first.clone() + &calendar(invalid)), false)
+                .is_err(),
+            "{invalid}"
+        );
+        assert!(!agenda.reviewing() && agenda.is_empty());
+    }
+    let many = calendar("DTSTART:20280101\nRRULE:FREQ=WEEKLY;COUNT=366");
+    assert!(agenda.import(&many.repeat(3)).is_err());
+    assert!(agenda.is_empty());
+}
+
+#[test]
+fn local_task_series_is_atomic_and_uses_independent_completion_states() {
+    let mut agenda = Agenda::default();
+    agenda.state.day = day("2096-02-29");
+    let draft = &mut agenda.state.draft;
+    draft.task = true;
+    draft.title = "Submit statement".into();
+    draft.frequency = series::Frequency::Yearly;
+    draft.count = "0".into();
+    assert!(agenda.create(false).is_err());
+    assert!(agenda.is_empty());
+    agenda.state.draft.count = "3".into();
+    agenda.create(false).unwrap();
+    assert_eq!(agenda.len(), 3);
+    assert_eq!(agenda.events[1].first_day(), day("2104-02-29"));
+    assert_eq!(agenda.events[2].first_day(), day("2108-02-29"));
+    agenda.events[0].completed = Some(true);
+    let restored: Agenda = serde_json::from_slice(&serde_json::to_vec(&agenda).unwrap()).unwrap();
+    assert_eq!(restored.events[0].completed, Some(true));
+    assert_eq!(restored.events[1].completed, Some(false));
+    let text = restored.export();
+    assert!(text.contains("DUE;VALUE=DATE:20960229\r\nSTATUS:COMPLETED"));
+    assert_eq!(text.matches("BEGIN:VTODO").count(), 3);
+    let mut other = Agenda::default();
+    assert_eq!(other.import(&text), Ok(3));
+    assert_eq!(other.events[0].completed, Some(true));
+    assert_eq!(other.events[2].completed, Some(false));
+    agenda.state.draft.title = "Submit statement".into();
+    agenda.state.draft.task = true;
+    agenda.state.draft.frequency = series::Frequency::Daily;
+    agenda.state.draft.count = "2".into();
+    assert!(agenda.create(false).is_err());
+    assert_eq!(agenda.len(), 3);
+}
+
+#[test]
+fn legacy_events_survive_mixed_task_import_and_completion_conflicts() {
+    let legacy = r#"{"events":[{"uid":"old","title":"Keep","place":"","start":{"Date":"2028-01-01"},"end":null}]}"#;
+    let mut agenda: Agenda = serde_json::from_str(legacy).unwrap();
+    assert_eq!(agenda.events[0].completed, None);
+    let source = task(
+        "UID:task\nDUE;VALUE=DATE:20280101\nSUMMARY:Keep\nSTATUS:NEEDS-ACTION\nORGANIZER:mailto:attacker@example.invalid\nBEGIN:VALARM\nACTION:EMAIL\nEND:VALARM",
+    );
+    assert_eq!(agenda.review(&source, false), Ok(1));
+    assert_eq!(serde_json::to_string(&agenda).unwrap(), legacy);
+    agenda.confirm_review();
+    assert_eq!(
+        agenda.import(&source.replace("NEEDS-ACTION", "COMPLETED")),
+        Ok(0)
+    );
+    assert_eq!(agenda.events[1].completed, Some(false));
+    let text = agenda.export();
+    assert!(!text.contains("attacker") && !text.contains("VALARM"));
+    assert_eq!(text.matches("BEGIN:VEVENT").count(), 1);
+    assert_eq!(text.matches("BEGIN:VTODO").count(), 1);
+}
+
+#[test]
+fn tasks_require_a_valid_deadline_and_cannot_trigger_actions() {
+    let mut agenda = Agenda::default();
+    for fields in [
+        "DTSTART:20260603",
+        "DUE:20260603\nDUE:20260604",
+        "DUE:20260603\nDTEND:20260604",
+        "DUE:20260603\nDTSTART:20260604",
+        "DUE:20260603\nSTATUS:CANCELLED",
+        "DUE:20260603\nRRULE:FREQ=DAILY;COUNT=2",
+        "DUE:20260603\nSTATUS:COMPLETED\nSTATUS:NEEDS-ACTION",
+    ] {
+        assert!(agenda.review(&task(fields), false).is_err(), "{fields}");
+        assert!(!agenda.reviewing() && agenda.is_empty());
+    }
+    let source = task("DUE:20260603T120000Z\nSUMMARY:Plan\nSTATUS:IN-PROCESS");
+    assert_eq!(agenda.import(&source), Ok(1));
+    assert!(
+        agenda
+            .export()
+            .contains("DUE:20260603T120000Z\r\nSTATUS:NEEDS-ACTION")
+    );
+}
+
+#[test]
+fn task_views_fit_and_pointer_completion_dirties_the_profile() {
+    for (width, sv) in [(280., true), (900., false)] {
+        let mut agenda = Agenda::default();
+        agenda
+            .import(&task(
+                "UID:setup\nDUE:20260603T123000\nSUMMARY:Pack\nLOCATION:Meeting room",
+            ))
+            .unwrap();
+        let ctx = egui::Context::default();
+        wiz_ui::configure_product_local(&ctx, wiz_ui::Product::ShellWiz);
+        let frame = |agenda: &mut Agenda, events: Vec<egui::Event>| {
+            let mut dirty = false;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 1100.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    dirty |= agenda.show(ui, sv);
+                },
+            );
+            let mut labels = std::collections::BTreeMap::new();
+            for shape in output.shapes {
+                if let egui::Shape::Text(t) = shape.shape
+                    && !t.galley.text().is_empty()
+                {
+                    let r = t.visual_bounding_rect();
+                    assert!(r.right() <= width + 1., "{width} {} {r:?}", t.galley.text());
+                    labels.insert(t.galley.text().to_owned(), r.center());
+                }
+            }
+            (dirty, labels)
+        };
+        let (dirty, labels) = frame(&mut agenda, vec![]);
+        assert!(!dirty);
+        let pos = labels[lang(sv, "Completed", "Klar")];
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut agenda,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+        );
+        assert!(frame(&mut agenda, vec![button(false)]).0);
+        assert!(agenda.export().contains("STATUS:COMPLETED"));
+        assert!(!frame(&mut agenda, vec![]).0);
+    }
+}
+
+#[test]
+fn review_labels_a_task_before_adding_anything_and_hides_actions() {
+    let mut agenda = Agenda::default();
+    let source = task(
+        "DUE;VALUE=DATE:20260603\nSUMMARY:Prepare list\nSTATUS:COMPLETED\nBEGIN:VALARM\nACTION:EMAIL\nEND:VALARM",
+    );
+    assert_eq!(agenda.review(&source, false), Ok(1));
+    let ctx = egui::Context::default();
+    wiz_ui::configure_product_local(&ctx, wiz_ui::Product::ShellWiz);
+    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        assert!(!agenda.show(ui, false));
+    });
+    let text = output
+        .shapes
+        .iter()
+        .filter_map(|s| {
+            if let egui::Shape::Text(t) = &s.shape {
+                Some(t.galley.text())
+            } else {
+                None
+            }
+        })
+        .collect::<String>();
+    assert!(text.contains("Completed task") && text.contains("Due") && text.contains("2026-06-03"));
+    assert!(!text.contains("EMAIL"));
+    assert!(output.platform_output.commands.is_empty());
+    assert!(agenda.is_empty() && agenda.reviewing());
+}
+
+#[test]
+fn exceptions_cannot_evade_work_limits_or_change_types() {
+    let source = calendar("DTSTART:20280101\nRRULE:FREQ=DAILY;COUNT=2\nEXDATE:20280101,20280102");
+    let mut agenda = Agenda::default();
+    let batch = source.repeat(MAX_EVENTS / 2) + &calendar("DTSTART:20280101");
+    assert!(agenda.review(&batch, false).is_err());
+    assert!(agenda.is_empty() && !agenda.reviewing());
 }

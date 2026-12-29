@@ -15,11 +15,14 @@ pub type Secret = Zeroizing<String>;
 pub type Output = Result<Change, String>;
 pub enum Change {
     Mail(Vec<Item>, usize),
-    SignedIn(Account, Session, String, Vec<Item>, usize),
+    SignedIn(Account, Session, String, crate::remote::Batch),
+    Page(crate::remote::Batch),
+    Flag((bool, bool, Option<u64>)),
     Attached(u64, OutgoingFile),
     Sent(Draft),
     BeforeSmtp(Draft, String),
     Invite(String),
+    Calendar(Box<mailwiz_agenda::linked::Snapshot>),
     Exported,
 }
 pub struct Job {
@@ -87,13 +90,12 @@ fn file(path: &Path) -> Result<Vec<u8>, String> {
 }
 pub fn open(path: &Path) -> Output {
     let bytes = file(path)?;
-    if path
-        .extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("ics"))
+    if let Some(ext) = path.extension().and_then(|e| e.to_str())
+        && crate::calendar_sync::FORMATS
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
     {
-        return String::from_utf8(bytes)
-            .map(Change::Invite)
-            .map_err(|_| "Use a UTF-8 calendar".to_owned());
+        return crate::calendar_files::decode(ext, &bytes).map(Change::Invite);
     }
     let letters = sandbox::parse(&bytes).map_err(|e| format!("Could not read this mail. {e}"))?;
     Ok(Change::Mail(
@@ -101,7 +103,7 @@ pub fn open(path: &Path) -> Output {
         0,
     ))
 }
-fn credential(
+pub(super) fn credential(
     a: &Account,
     session: &Session,
     saved: Option<crate::remember::Saved>,
@@ -118,29 +120,44 @@ fn credential(
 }
 pub fn connect(a: Account, s: Session, public_id: String) -> Output {
     let auth = credential(&a, &s, None)?;
-    let (items, skipped) = fetch(&a, &auth)?;
-    Ok(Change::SignedIn(a, s, public_id, items, skipped))
+    let page = fetch(&a, &auth, None)?;
+    Ok(Change::SignedIn(a, s, public_id, page))
 }
-pub fn sync(a: Account, s: Session, saved: Option<crate::remember::Saved>) -> Output {
+pub fn sync(
+    a: Account,
+    s: Session,
+    saved: Option<crate::remember::Saved>,
+    before: Option<mailwiz_delivery::InboxId>,
+) -> Output {
     let auth = credential(&a, &s, saved)?;
-    let (items, skipped) = fetch(&a, &auth)?;
-    Ok(Change::Mail(items, skipped))
+    fetch(&a, &auth, before).map(Change::Page)
 }
-fn fetch(a: &Account, s: &str) -> Result<(Vec<Item>, usize), String> {
+fn fetch(
+    a: &Account,
+    s: &str,
+    before: Option<mailwiz_delivery::InboxId>,
+) -> Result<crate::remote::Batch, String> {
     let mut skipped = 0;
     let mut msgs = Vec::new();
-    let batch = mailwiz_delivery::fetch_with_stats(a, s)?;
+    let batch = mailwiz_delivery::fetch_page(a, s, before)?;
     skipped += batch.skipped;
     let mut budget = 32 * 1024 * 1024usize;
     let mut storage_budget = 56 * 1024 * 1024usize;
+    let mut next = batch.next;
+    let mut visited = None;
     for b in batch.messages {
-        match sandbox::parse(&b) {
+        match sandbox::parse(&b.bytes) {
             Ok(mut d) if d.len() == 1 => {
-                let item = Item::new(d.remove(0), &a.email);
+                let mut item = Item::new(d.remove(0), &a.email);
+                item.read = b.seen;
+                item.starred = b.flagged;
+                item.remote = Some(crate::remote::Origin::from_message(a, &b));
                 let size = item.index.len() + item.data.calendar.len();
                 if size > budget || item.storage_cost() > storage_budget {
-                    skipped += 1;
-                    continue;
+                    // The single-message decoder limit is below both budgets.
+                    // Retry this and subsequent messages on the next page.
+                    next = visited;
+                    break;
                 }
                 budget -= size;
                 storage_budget -= item.storage_cost();
@@ -148,8 +165,15 @@ fn fetch(a: &Account, s: &str) -> Result<(Vec<Item>, usize), String> {
             }
             _ => skipped += 1,
         }
+        visited = Some(b.id);
     }
-    Ok((msgs, skipped))
+    Ok(crate::remote::Batch {
+        items: msgs,
+        skipped,
+        next,
+        validity: batch.uid_validity,
+        older: before.is_some(),
+    })
 }
 pub fn send(a: Account, s: Session, d: Draft, saved: Option<crate::remember::Saved>) -> Output {
     if a.email != d.from {
@@ -159,8 +183,16 @@ pub fn send(a: Account, s: Session, d: Draft, saved: Option<crate::remember::Sav
         Ok(auth) => auth,
         Err(reason) => return Ok(Change::BeforeSmtp(d, reason)),
     };
-    mailwiz_delivery::send_with_files(
-        &a, &auth, &d.to, &d.cc, &d.bcc, &d.subject, &d.body, &d.files,
+    mailwiz_delivery::outgoing::send_with_format(
+        &a,
+        &auth,
+        &d.to,
+        &d.cc,
+        &d.bcc,
+        &d.subject,
+        &d.body,
+        &d.files,
+        d.formatted,
     )?;
     Ok(Change::Sent(d))
 }

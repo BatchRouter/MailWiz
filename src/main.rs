@@ -1,15 +1,23 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod accounts;
 mod appearance;
+mod calendar_files;
+mod calendar_sync;
 #[cfg(debug_assertions)]
 mod captures;
+mod commands;
 mod demo;
 mod forms;
 mod jobs;
+mod organize;
 mod people;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod portable_store;
 mod read;
+mod reading_tools;
 mod refresh;
 mod remember;
+mod remote;
 mod sandbox;
 mod store;
 mod submission;
@@ -89,15 +97,21 @@ enum Confirm {
 struct Desk {
     p: Profile,
     path: Option<PathBuf>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    unlock: Option<PathBuf>,
+    first_file: Option<PathBuf>,
     demo: bool,
     mark: egui::TextureHandle,
     view: View,
     folder: Folder,
     account: Option<String>,
     login: Login,
+    calendar_dialog: Option<calendar_sync::Dialog>,
+    reading: reading_tools::Reading,
     people: people::People,
     sessions: HashMap<String, Session>,
     pending_send: Option<submission::PendingSend>,
+    schedule_time: Option<chrono::DateTime<chrono::Utc>>,
     query: String,
     attached: bool,
     oldest: bool,
@@ -107,6 +121,7 @@ struct Desk {
     job: Option<Job>,
     refresh: Option<refresh::Refresh>,
     schedule: refresh::Schedule,
+    sync_state: remote::SyncState,
     notice: String,
     dirty: Option<Instant>,
     save_error: bool,
@@ -128,6 +143,8 @@ fn now() -> i64 {
 impl Desk {
     fn new(ctx: &egui::Context, demo: bool, view: View) -> Self {
         let path = if demo { None } else { Profile::path() };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let (unlock, path) = (path, None::<PathBuf>);
         let lock = path.as_deref().map(store::lock).transpose();
         let loaded = if lock.is_ok() {
             path.as_deref().map(Profile::load).transpose()
@@ -155,15 +172,21 @@ impl Desk {
         Self {
             p,
             path,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            unlock,
+            first_file: None,
             demo,
             mark,
             view,
             folder: Folder::Inbox,
             account: None,
             login: Login::default(),
+            calendar_dialog: None,
+            reading: Default::default(),
             people: Default::default(),
             sessions: Default::default(),
             pending_send: None,
+            schedule_time: None,
             query: String::new(),
             attached: false,
             oldest: false,
@@ -173,6 +196,7 @@ impl Desk {
             job: None,
             refresh: None,
             schedule: Default::default(),
+            sync_state: Default::default(),
             notice: String::new(),
             dirty: None,
             save_error: false,
@@ -201,12 +225,14 @@ impl Desk {
         }
     }
     fn go(&mut self, v: View) {
+        self.schedule_time = None;
         self.cancel_send();
         if v != View::People {
             self.people.leave();
         }
         if v != View::Calendar {
             self.p.agenda.cancel_review();
+            self.calendar_dialog = None;
         }
         self.view = v;
         self.confirm = Confirm::None;
@@ -270,6 +296,7 @@ impl Desk {
     // Separate input identities prevent Undo from crossing into a discarded
     // or previously submitted draft, even when the fields have the same layout.
     fn reset_draft(&mut self) {
+        self.schedule_time = None;
         self.p.draft = Draft::default();
         self.p.submission = Submission::Editing;
         self.draft_epoch = self.draft_epoch.wrapping_add(1);
@@ -337,7 +364,7 @@ impl Desk {
     }
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.cancel_send();
-        if self.p.agenda.reviewing() {
+        if self.p.agenda.reviewing() || self.calendar_dialog.is_some() {
             self.notice = t(
                 self.p.appearance.sv,
                 "Finish or cancel the calendar review first.",
@@ -356,7 +383,10 @@ impl Desk {
         self.cancel_send();
         if self.job.is_none()
             && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Mail & calendar", &["eml", "emlx", "mbox", "ics"])
+                .add_filter(
+                    "Mail & calendar",
+                    &[&["eml", "emlx", "mbox"][..], calendar_sync::FORMATS].concat(),
+                )
                 .pick_file()
         {
             self.open(ctx, path)
@@ -390,7 +420,22 @@ impl Desk {
             return;
         }
         match result {
-            Err(e) => self.notice = e,
+            Err(e) => {
+                self.sync_state.failed();
+                self.notice = e;
+            }
+            Ok(Change::Flag(result)) => {
+                if self.sync_state.complete(&mut self.p, result) {
+                    self.dirty();
+                    self.notice = t(
+                        self.p.appearance.sv,
+                        "Server updated.",
+                        "Servern uppdaterad.",
+                    )
+                    .into();
+                }
+            }
+            Ok(Change::Page(_)) => self.notice = "Inbox check expired".into(),
             Ok(Change::Attached(epoch, file)) => self.accept_file(epoch, file),
             Ok(Change::Mail(batch, skipped)) => {
                 let account = batch.first().map(|m| m.account.clone());
@@ -409,7 +454,7 @@ impl Desk {
                     Err(e) => self.notice = e.to_string(),
                 }
             }
-            Ok(Change::SignedIn(a, s, public_id, batch, skipped)) => {
+            Ok(Change::SignedIn(a, s, public_id, batch)) => {
                 // An interactive login must not silently replace remembered
                 // credentials, even when it uses the same mailbox address.
                 if !restoring
@@ -418,15 +463,30 @@ impl Desk {
                 {
                     return;
                 }
+                if self
+                    .p
+                    .accounts
+                    .iter()
+                    .any(|old| old.email == a.email && old != &a)
+                {
+                    self.p.signature_by_sender.remove(&a.email);
+                    if self.p.draft.from == a.email && self.p.submission == Submission::Editing {
+                        self.p.draft.from.clear();
+                        self.draft_epoch = self.draft_epoch.wrapping_add(1);
+                    }
+                }
                 self.login = Login::default();
                 self.sessions.insert(a.email.clone(), s);
                 self.account = Some(a.email.clone());
                 self.schedule = Default::default();
+                self.sync_state.forget(&a.email);
+                let address = a.email.clone();
                 self.p.connected(a, &public_id);
                 self.folder(Folder::Inbox);
                 self.selected = None;
-                self.notice = match self.p.insert(batch) {
-                    Ok(n) => format!("{n} new messages · {skipped} skipped"),
+                let skipped = batch.skipped;
+                self.notice = match self.sync_state.accept(&mut self.p, &address, batch) {
+                    Ok((n, _)) => format!("{n} new messages · {skipped} skipped"),
                     Err(e) => e.to_string(),
                 };
                 self.dirty();
@@ -453,38 +513,21 @@ impl Desk {
                 }
             }
             Ok(Change::Invite(data)) => self.import(&data),
+            Ok(Change::Calendar(snapshot)) => self.review_calendar(*snapshot),
             Ok(Change::Exported) => self.notice = "Calendar exported.".into(),
         }
     }
     fn shortcut(&mut self, ui: &mut egui::Ui) {
-        let pressed = |k| ui.input(|i| i.modifiers.command && i.key_pressed(k));
-        if pressed(Key::Comma) {
-            self.go(View::Appearance)
-        } else if self.view != View::Appearance {
-            if pressed(Key::O) {
-                self.choose(ui.ctx())
-            } else if pressed(Key::N) {
-                self.go(View::Compose)
-            } else if pressed(Key::F) && self.view != View::People {
-                self.go(View::Inbox);
-                self.focus_search = true
-            } else if pressed(Key::R)
-                && self.view == View::Inbox
-                && let Some(i) = self.selected
-            {
-                self.reply(i, false)
-            } else if pressed(Key::Num1) {
-                self.go(View::Inbox)
-            } else if pressed(Key::Num2) {
-                self.go(View::Calendar)
-            } else if pressed(Key::Num3) {
-                self.go(View::People)
-            }
+        if self.calendar_dialog.is_some() || self.command_input(ui.ctx()) {
+            return;
         }
         if !egui::Popup::is_any_open(ui.ctx())
             && ui.input(|i| i.key_pressed(Key::Escape))
             && !(self.view == View::Appearance && ui.ctx().egui_wants_keyboard_input())
         {
+            if self.view == View::Calendar && self.p.agenda.escape() {
+                return;
+            }
             if self.view == View::People && self.people.escape() {
                 return;
             }
@@ -503,6 +546,27 @@ impl Desk {
 impl eframe::App for Desk {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.p.appearance.apply(ui.ctx());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(path) = self.unlock.as_deref() {
+            wiz_ui::window::edges(ui);
+            wiz_ui::Header::for_app("MailWiz", Some(&self.mark))
+                .window()
+                .show_inside(ui, |_| {});
+            if let Some((profile, lock)) = portable_store::setup(ui, path, self.p.appearance.sv) {
+                self.p = profile;
+                self.selected = (!self.p.mail.is_empty()).then_some(0);
+                if lock.is_some() {
+                    self.path = self.unlock.take();
+                }
+                self.unlock = None;
+                self._lock = lock;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+        if let Some(path) = self.first_file.take() {
+            self.open(ui.ctx(), path);
+        }
         let before = self.view;
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
@@ -510,7 +574,7 @@ impl eframe::App for Desk {
             if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)) {
                 self.cancel_send();
             }
-        } else {
+        } else if !self.p.organize.is_open() {
             self.shortcut(ui);
         }
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
@@ -549,6 +613,10 @@ impl eframe::App for Desk {
                 });
             }
         }
+        self.calendar_overlay(&ctx);
+        self.command_overlay(&ctx);
+        self.organize_window(&ctx);
+        self.reading_windows(&ctx);
         if before == View::Compose && (self.view != before || self.pending_send.is_some()) {
             egui::Popup::close_all(&ctx);
         }
@@ -665,7 +733,7 @@ fn main() {
             if let Some(path) = file
                 && !demo
             {
-                app.open(&cc.egui_ctx, path)
+                app.first_file = Some(path);
             }
             Ok(Box::new(app))
         }),

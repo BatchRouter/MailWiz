@@ -1,5 +1,7 @@
 # Sign in to Gmail and Outlook
 
+For calendar access, use [Calendar sync](calendar-sync.md) and its separate permissions. Mail access alone cannot refresh events.
+
 Open **Accounts** and enter the full email address first. MailWiz suggests Gmail, Outlook, iCloud, Yahoo or Fastmail for recognized domains using a local list. The six provider choices remain available. Override a suggestion for a custom domain or choose **Custom** for another IMAP server. Changing provider keeps the address and clears credentials and server overrides.
 
 Typing an address and importing a file both run locally. MailWiz contacts the mail service when you explicitly choose **Connect account** or **Continue with Google/Microsoft**. Setup and help links open their own sites when clicked. In demo mode you can explore setup with sample data. The file picker and connections are disabled. Start MailWiz normally to connect or import credentials.
@@ -54,7 +56,7 @@ MailWiz saves an app password or renewal credentials in Windows Credential Manag
 
 ### Reconnect or forget an account
 
-After a successful browser authorization and mailbox connection, MailWiz remembers the public client ID with the account settings. In Windows these settings survive a restart. In the macOS and Linux previews they last for this session.
+After a successful browser authorization and mailbox connection, MailWiz remembers the public client ID with the account settings. These settings survive a restart when you use a saved profile. Temporary sessions lose them on close.
 
 - On a disconnected Outlook account without a saved Windows sign-in, choose **Continue with Microsoft** to reopen your browser in one click. This requires the original server preset and either an intact saved ID or a bundled registration with no previous ID on file.
 - **Continue with Google** can also appear on signed-out accounts that used a complete bundled registration. For a personal Google registration, choose **Reconnect** and select the JSON again if Google issued a desktop secret.

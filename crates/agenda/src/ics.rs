@@ -1,7 +1,9 @@
 //! Parse a small subset of iCalendar. Every field is untrusted, including UIDs.
+use super::series::Rule;
 use super::{Event, MAX_EVENTS, MAX_INPUT, MAX_TEXT, When, lang, new_uid, safe_text};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 const MAX_LINE: usize = 8_192;
@@ -13,6 +15,7 @@ pub(super) enum Failure {
     Limit,
     Time,
     Series,
+    Due,
     Duration,
     Cancellation,
     Empty,
@@ -41,10 +44,15 @@ impl Failure {
                 "This event uses a duration. Export it with an explicit end time (DTEND).",
                 "Händelsen har en varaktighet. Exportera med en angiven sluttid (DTEND).",
             ),
+            Self::Due => lang(
+                sv,
+                "Give each task a due date (DUE) and try again.",
+                "Ange förfallodatum (DUE) för varje uppgift och försök igen.",
+            ),
             Self::Series => lang(
                 sv,
-                "Recurring events need separate dates. Export individual occurrences.",
-                "Återkommande händelser kräver separata datum. Exportera enskilda tillfällen.",
+                "Unsupported repetition. Use a simple rule with COUNT up to 366 or export individual dates.",
+                "Upprepningen stöds inte. Ange ett enkelt mönster med COUNT upp till 366 eller exportera enskilda datum.",
             ),
             Self::Cancellation => lang(
                 sv,
@@ -53,8 +61,8 @@ impl Failure {
             ),
             Self::Empty => lang(
                 sv,
-                "No events found. Choose an iCalendar file with an event.",
-                "Inga händelser hittades. Välj en iCalendar-fil med en händelse.",
+                "Choose an iCalendar file with events or dated tasks.",
+                "Välj en iCalendar-fil med händelser eller daterade uppgifter.",
             ),
         }
     }
@@ -144,6 +152,12 @@ fn date(params: &[&str], value: &str) -> Result<When, Failure> {
 
 #[derive(Default)]
 struct Pending {
+    task: bool,
+    completed: Option<bool>,
+    due: Option<When>,
+    named_zone: bool,
+    rule: Option<String>,
+    exceptions: HashSet<When>,
     start: Option<When>,
     end: Option<When>,
     title: Option<String>,
@@ -153,16 +167,42 @@ struct Pending {
 
 impl Pending {
     fn property(&mut self, field: &str, params: &[&str], value: &str) -> Result<(), Failure> {
+        if matches!(field, "DTSTART" | "DTEND" | "EXDATE" | "DUE") {
+            self.named_zone |= params.iter().any(|p| {
+                p.split_once('=')
+                    .is_some_and(|(k, _)| k.eq_ignore_ascii_case("TZID"))
+            });
+        }
         let previous = match field {
             "DTSTART" => self.start.replace(date(params, value)?).is_some(),
-            "DTEND" => self.end.replace(date(params, value)?).is_some(),
+            "DTEND" if !self.task => self.end.replace(date(params, value)?).is_some(),
+            "DUE" if self.task => self.due.replace(date(params, value)?).is_some(),
+            "DTEND" | "DUE" => return Err(Failure::Invalid),
+            "RRULE" if params.is_empty() => self.rule.replace(value.to_owned()).is_some(),
+            "EXDATE" => {
+                for exception in value.split(',') {
+                    if self.exceptions.len() >= super::series::MAX_SERIES {
+                        return Err(Failure::Limit);
+                    }
+                    self.exceptions.insert(date(params, exception)?);
+                }
+                false
+            }
             "LOCATION" => self.place.replace(unescape(value)?).is_some(),
             "UID" => self.uid.replace(unescape(value)?).is_some(),
             "SUMMARY" => self.title.replace(unescape(value)?).is_some(),
             "STATUS" if value.eq_ignore_ascii_case("CANCELLED") => {
                 return Err(Failure::Cancellation);
             }
-            "RRULE" | "RDATE" | "EXDATE" | "RECURRENCE-ID" | "EXRULE" => {
+            "STATUS" if self.task => {
+                let done = match value.to_ascii_uppercase().as_str() {
+                    "NEEDS-ACTION" | "IN-PROCESS" => false,
+                    "COMPLETED" => true,
+                    _ => return Err(Failure::Invalid),
+                };
+                self.completed.replace(done).is_some()
+            }
+            "RRULE" | "RDATE" | "RECURRENCE-ID" | "EXRULE" => {
                 return Err(Failure::Series);
             }
             "DURATION" => return Err(Failure::Duration),
@@ -174,18 +214,51 @@ impl Pending {
         Ok(())
     }
 
-    fn finish(self) -> Result<Event, Failure> {
-        let start = self.start.ok_or(Failure::Invalid)?;
+    fn finish(self, expanded: &mut usize) -> Result<Vec<Event>, Failure> {
+        let start = if self.task {
+            let due = self.due.ok_or(Failure::Due)?;
+            if self.start.is_some_and(|start| !start.precedes(due)) {
+                return Err(Failure::Invalid);
+            }
+            due
+        } else {
+            self.start.ok_or(Failure::Invalid)?
+        };
         if self.end.is_some_and(|end| !start.precedes(end)) {
             return Err(Failure::Invalid);
         }
-        Ok(Event {
+        let event = Event {
+            origin: None,
             start,
             end: self.end,
             uid: self.uid.filter(|s| !s.is_empty()).unwrap_or_else(new_uid),
             title: self.title.unwrap_or_default(),
             place: self.place.unwrap_or_default(),
-        })
+            completed: self.task.then_some(self.completed.unwrap_or(false)),
+        };
+        match self.rule {
+            // A named local clock may change its UTC offset from week to week.
+            // Expanding a converted timestamp would silently move the meeting.
+            Some(value)
+                if !self.task
+                    && !self.named_zone
+                    && self
+                        .exceptions
+                        .iter()
+                        .all(|d| std::mem::discriminant(d) == std::mem::discriminant(&start)) =>
+            {
+                let rule = Rule::parse(&value, start)?;
+                let results = rule.expand(event, &self.exceptions, MAX_EVENTS - *expanded)?;
+                *expanded += rule.count;
+                Ok(results)
+            }
+            None if self.exceptions.is_empty() && *expanded < MAX_EVENTS => {
+                *expanded += 1;
+                Ok(vec![event])
+            }
+            None if *expanded >= MAX_EVENTS => Err(Failure::Limit),
+            _ => Err(Failure::Series),
+        }
     }
 }
 
@@ -195,6 +268,8 @@ struct Reader {
     pending: Option<Pending>,
     events: Vec<Event>,
     calendars: usize,
+    // Charge for generated dates before deduplication and EXDATE filtering.
+    expanded: usize,
 }
 
 impl Reader {
@@ -225,8 +300,13 @@ impl Reader {
                 }
                 match name.as_str() {
                     "VCALENDAR" if !self.stack.is_empty() => return Err(Failure::Invalid),
-                    "VEVENT" if self.stack.len() != 1 => return Err(Failure::Invalid),
-                    "VEVENT" => self.pending = Some(Pending::default()),
+                    "VEVENT" | "VTODO" if self.stack.len() != 1 => return Err(Failure::Invalid),
+                    "VEVENT" | "VTODO" => {
+                        self.pending = Some(Pending {
+                            task: name == "VTODO",
+                            ..Default::default()
+                        })
+                    }
                     _ => {}
                 }
                 self.stack.push(name);
@@ -236,12 +316,9 @@ impl Reader {
                 if !name.eq_ignore_ascii_case(value) {
                     return Err(Failure::Invalid);
                 }
-                if name == "VEVENT" {
-                    if self.events.len() >= MAX_EVENTS {
-                        return Err(Failure::Limit);
-                    }
-                    self.events
-                        .push(self.pending.take().ok_or(Failure::Invalid)?.finish()?);
+                if name == "VEVENT" || name == "VTODO" {
+                    let pending = self.pending.take().ok_or(Failure::Invalid)?;
+                    self.events.extend(pending.finish(&mut self.expanded)?);
                 } else if name == "VCALENDAR" {
                     self.calendars += 1;
                 }
@@ -337,18 +414,32 @@ pub(super) fn export(events: &[Event]) -> String {
         String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//BatchRouter//MailWiz//EN\r\n");
     let stamp = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     for event in events {
-        out.push_str("BEGIN:VEVENT\r\n");
+        let component = if event.completed.is_some() {
+            "VTODO"
+        } else {
+            "VEVENT"
+        };
+        writeln!(out, "BEGIN:{component}\r").expect("String");
         content(&mut out, "UID", &event.uid);
         content(&mut out, "DTSTAMP", &stamp);
-        moment(&mut out, "DTSTART", event.start);
-        if let Some(end) = event.end {
-            moment(&mut out, "DTEND", end);
+        if let Some(done) = event.completed {
+            moment(&mut out, "DUE", event.start);
+            content(
+                &mut out,
+                "STATUS",
+                if done { "COMPLETED" } else { "NEEDS-ACTION" },
+            );
+        } else {
+            moment(&mut out, "DTSTART", event.start);
+            if let Some(end) = event.end {
+                moment(&mut out, "DTEND", end);
+            }
         }
         content(&mut out, "SUMMARY", &event.title);
         if !event.place.is_empty() {
             content(&mut out, "LOCATION", &event.place);
         }
-        out.push_str("END:VEVENT\r\n");
+        writeln!(out, "END:{component}\r").expect("String");
     }
     out.push_str("END:VCALENDAR\r\n");
     out

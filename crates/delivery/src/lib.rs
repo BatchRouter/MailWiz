@@ -3,8 +3,10 @@
 
 mod files;
 mod inbox;
+pub mod outgoing;
 
 pub use files::{OutgoingFile, validate_files};
+pub use inbox::{InboxFlag, InboxId, InboxMessage, InboxPage};
 
 use lettre::{
     Address, Message, SmtpTransport, Transport,
@@ -145,8 +147,40 @@ pub fn fetch(account: &Account, secret: &str) -> Result<Vec<Vec<u8>>, String> {
 
 /// Include the number of messages skipped due to size or mailbox changes.
 pub fn fetch_with_stats(account: &Account, secret: &str) -> Result<Preview, String> {
+    let page = fetch_page(account, secret, None)?;
+    Ok(Preview {
+        messages: page
+            .messages
+            .into_iter()
+            .map(|message| message.bytes)
+            .collect(),
+        skipped: page.skipped,
+    })
+}
+
+/// Read up to 25 Inbox entries. Pass the previous page's exclusive cursor for older mail.
+pub fn fetch_page(
+    account: &Account,
+    secret: &str,
+    before: Option<InboxId>,
+) -> Result<InboxPage, String> {
     let user = login(account, secret)?;
-    inbox::fetch(account, user, secret)
+    inbox::fetch(account, user, secret, before)
+}
+
+/// Explicitly change one Inbox flag. Bind the ID and its revision to the same account
+/// that supplied them. After a network failure refresh before offering another change.
+/// Returns the observed seen state, star and message revision in that order.
+pub fn set_inbox_flag(
+    account: &Account,
+    secret: &str,
+    id: InboxId,
+    flag: InboxFlag,
+    enabled: bool,
+    expected_modseq: Option<u64>,
+) -> Result<(bool, bool, Option<u64>), String> {
+    let user = login(account, secret)?;
+    inbox::set_flag(account, user, secret, id, flag, enabled, expected_modseq)
 }
 
 /// Validate the same bare address used for sign-in and the SMTP envelope.
@@ -213,6 +247,20 @@ fn message(
     body: &str,
     files: &[OutgoingFile],
 ) -> Result<Message, String> {
+    message_with_format(from, to, cc, bcc, subject, body, files, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn message_with_format(
+    from: &str,
+    to: &str,
+    cc: &str,
+    bcc: &str,
+    subject: &str,
+    body: &str,
+    files: &[OutgoingFile],
+    formatted: bool,
+) -> Result<Message, String> {
     validate_files(files)?;
     if subject.len() > 900 || subject.chars().any(char::is_control) {
         return Err("Use a single subject line of up to 900 UTF-8 bytes.".into());
@@ -238,7 +286,18 @@ fn message(
         builder = builder.bcc(address.into());
     }
     let builder = builder.subject(subject);
-    if files.is_empty() {
+    if formatted {
+        let alternative = MultiPart::alternative_plain_html(body.to_owned(), outgoing::html(body)?);
+        if files.is_empty() {
+            builder.multipart(alternative)
+        } else {
+            let mut mixed = MultiPart::mixed().multipart(alternative);
+            for file in files {
+                mixed = mixed.singlepart(file.part()?);
+            }
+            builder.multipart(mixed)
+        }
+    } else if files.is_empty() {
         builder
             .header(ContentType::TEXT_PLAIN)
             .body(body.to_owned())
@@ -316,6 +375,10 @@ pub fn send_with_files(
     files: &[OutgoingFile],
 ) -> Result<(), String> {
     let mail = message(&account.email, to, cc, bcc, subject, body, files)?;
+    send_mail(account, secret, mail)
+}
+
+fn send_mail(account: &Account, secret: &str, mail: Message) -> Result<(), String> {
     let transport = smtp_builder(account, secret)?.build();
     transport.send(&mail).map_err(|error| {
         if error.is_tls() {

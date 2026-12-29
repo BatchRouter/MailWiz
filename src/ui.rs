@@ -54,7 +54,7 @@ pub(super) fn avatar(ui: &Ui, name: &str, pos: egui::Pos2, r: f32) {
         Color32::from_rgb(27, 39, 51),
     );
 }
-fn nav(ui: &mut Ui, active: bool, icon: Icon, label: &str, count: usize) -> bool {
+pub(super) fn nav(ui: &mut Ui, active: bool, icon: Icon, label: &str, count: usize) -> bool {
     let p = palette(ui.ctx());
     let (rect, res) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
     res.widget_info(|| {
@@ -175,6 +175,9 @@ impl Desk {
                     }
                 });
                 bar.trailing(|ui| {
+                    if !small {
+                        self.command_button(ui);
+                    }
                     if ui
                         .add(Button::icon(
                             Icon::Settings,
@@ -257,8 +260,8 @@ impl Desk {
                     } else {
                         t(
                             sv,
-                            "Local mailbox · Protected by Windows",
-                            "Lokal brevlåda · Skyddad av Windows",
+                            "Local mailbox · Encrypted",
+                            "Lokal brevlåda · Krypterad",
                         )
                     };
                     let has_notice = !self.notice.is_empty() || self.save_error;
@@ -356,6 +359,7 @@ impl Desk {
             if !self.p.draft.empty() && nav(ui, false, Icon::Edit, t(sv, "Draft", "Utkast"), 1) {
                 self.go(View::Compose)
             }
+            self.smart_folders(ui);
             ui.add_space(15.);
             ui.separator();
             ui.add_space(12.);
@@ -520,10 +524,10 @@ impl Desk {
                     });
                 });
                 ui.add_space(9.);
-                let response = ui.add(
-                    SearchField::new(&mut self.query, t(sv, "Search mail", "Sök e-post"))
-                        .shortcut(),
-                );
+                let response = ui.add(SearchField::new(
+                    &mut self.query,
+                    t(sv, "Search mail", "Sök e-post"),
+                ));
                 if self.focus_search {
                     response.request_focus();
                     self.focus_search = false;
@@ -534,7 +538,7 @@ impl Desk {
                     self.reset_selection(&rows);
                 } else if was_oldest != self.oldest {
                     // Sorting changes only the list order. Keep the open message and reader state.
-                    self.sort_by_date(&mut rows);
+                    rows = self.visible();
                 }
                 ui.add_space(7.);
                 if self.filtered() {
@@ -738,6 +742,8 @@ impl Desk {
         )
         .changed();
         let _ = wiz_ui::checkbox(ui, &mut self.oldest, t(sv, "Oldest first", "Äldst först"));
+        changed |= self.organize_filters(ui);
+        self.older_control(ui);
         ui.separator();
         if !self.query.trim().is_empty() {
             ui.small(t(
@@ -781,8 +787,8 @@ impl Desk {
         changed
     }
 
-    fn visible(&self) -> Vec<usize> {
-        let query = self.query.to_lowercase();
+    pub(super) fn visible(&self) -> Vec<usize> {
+        let query = crate::organize::Query::new(&self.query);
         let time = now();
         let mut rows = self
             .p
@@ -794,11 +800,12 @@ impl Desk {
                     && self.account.as_ref().is_none_or(|a| &r.account == a)
                     && (!self.attached || !r.data.attachments.is_empty())
                     && (!self.p.appearance.unread_only || !r.read)
-                    && r.matches(&query)
+                    && query.matches(r)
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
         self.sort_by_date(&mut rows);
+        self.p.organize.group(&self.p.mail, &mut rows);
         rows
     }
 
@@ -889,7 +896,9 @@ impl Desk {
             fonts::font(ui.ctx(), 11.5, 460.),
             if m.read { p.muted } else { p.accent },
         );
-        let icon = if m.starred {
+        let icon = if m.follow_up > 0 {
+            Some(Icon::Alarm)
+        } else if m.starred {
             Some(Icon::Pin)
         } else if !d.calendar.is_empty() {
             Some(Icon::Calendar)
@@ -903,7 +912,11 @@ impl Desk {
                 ui.painter(),
                 egui::Rect::from_center_size(egui::pos2(r.right() - 17., y + 20.), vec2(14., 14.)),
                 ic,
-                if m.starred { p.warning } else { p.muted },
+                if m.starred || (m.follow_up > 0 && m.follow_up <= now()) {
+                    p.warning
+                } else {
+                    p.muted
+                },
                 p.accent,
             )
         }
@@ -946,6 +959,59 @@ mod tests {
         assert_eq!(list_target(&rows, Some(44), Key::ArrowDown), Some(2));
         assert_eq!(list_target(&rows, Some(5), Key::ArrowUp), Some(2));
         assert_eq!(list_target(&[], None, Key::End), None);
+    }
+
+    #[test]
+    fn mailbox_has_visible_search_and_readable_subjects_across_layouts() {
+        for (width, height) in [(610., 440.), (855., 540.), (1015., 680.), (1230., 770.)] {
+            for sv in [false, true] {
+                let ctx = egui::Context::default();
+                let mut desk = Desk::new(&ctx, true, View::Inbox);
+                desk.p.appearance.sv = sv;
+                let sample = desk.p.mail[0].data.subject.clone();
+                let frame = |desk: &mut Desk| {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                vec2(width, height),
+                            )),
+                            ..Default::default()
+                        },
+                        |root| {
+                            desk.header(root);
+                            desk.status(root);
+                            desk.inbox(root);
+                            assert!(
+                                root.min_rect().width() <= width + 1.,
+                                "{width}, {sv}, {:?}",
+                                root.min_rect()
+                            );
+                        },
+                    )
+                };
+                frame(&mut desk);
+                let out = frame(&mut desk);
+                let labels = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(txt)
+                            if txt.visual_bounding_rect().intersects(s.clip_rect) =>
+                        {
+                            Some(txt.galley.text())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert!(labels.contains(&sample), "{width}, {sv}, {labels}");
+                assert!(
+                    labels.contains(t(sv, "Search mail", "Sök e-post")),
+                    "{width}, {sv}, {labels}"
+                );
+            }
+        }
     }
 
     #[test]

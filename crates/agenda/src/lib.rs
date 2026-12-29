@@ -1,5 +1,7 @@
 //! Offline events and a deliberately passive iCalendar reader.
 mod ics;
+pub mod linked;
+mod series;
 mod view;
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -30,11 +32,16 @@ struct Review {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Event {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<linked::Source>,
     uid: String,
     title: String,
     place: String,
     start: When,
     end: Option<When>,
+    /// A task is anchored to its due date. Legacy events have no completion state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -99,8 +106,14 @@ impl Event {
         self.first_day() <= date && date <= self.last_day()
     }
 
-    fn key(&self) -> (When, Option<When>, &str, &str) {
-        (self.start, self.end, &self.title, &self.place)
+    fn key(&self) -> (When, Option<When>, &str, &str, bool) {
+        (
+            self.start,
+            self.end,
+            &self.title,
+            &self.place,
+            self.completed.is_some(),
+        )
     }
 }
 
@@ -210,7 +223,7 @@ impl Agenda {
             ));
         }
         let day = self.state.day;
-        let (start, end) = if draft.all_day {
+        let (start, end) = if draft.all_day || draft.task {
             (When::Date(day), None)
         } else {
             let parse_time = |time: &str| {
@@ -236,22 +249,45 @@ impl Agenda {
             (start, Some(end))
         };
         let event = Event {
+            origin: None,
             uid: new_uid(),
             title,
             place,
             start,
             end,
+            completed: draft.task.then_some(false),
         };
-        if self.events.iter().any(|e| e.key() == event.key()) {
+        let count = if draft.frequency == series::Frequency::Once {
+            1
+        } else {
+            series::number(draft.count.trim(), series::MAX_SERIES).map_err(|_| {
+                lang(
+                    sv,
+                    "Use 1–366 occurrences, including the first day.",
+                    "Välj 1–366 tillfällen inklusive första dagen.",
+                )
+            })?
+        };
+        let rule = series::Rule {
+            frequency: draft.frequency,
+            count,
+            interval: 1,
+        };
+        let additions = rule
+            .expand(event, &HashSet::new(), MAX_EVENTS - self.len())
+            .map_err(|err| err.message(sv))?;
+        let keys: HashSet<_> = self.events.iter().map(Event::key).collect();
+        if additions.iter().any(|e| keys.contains(&e.key())) {
             return Err(lang(
                 sv,
-                "This event is already here.",
-                "Händelsen finns redan.",
+                "This calendar already contains one of these entries.",
+                "Kalendern innehåller redan en av dessa poster.",
             ));
         }
-        self.events.push(event);
+        self.events.extend(additions);
         self.sort();
         self.state = view::State::for_day(day);
+        self.state.open_day(day);
         Ok(())
     }
 }

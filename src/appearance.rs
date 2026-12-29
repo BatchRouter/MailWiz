@@ -50,6 +50,7 @@ impl Accent {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
+    pub shortcuts: crate::commands::Bindings,
     pub sv: bool,
     pub compact: bool,
     pub avatars: bool,
@@ -70,6 +71,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            shortcuts: Default::default(),
             sv: false,
             compact: false,
             avatars: true,
@@ -108,6 +110,7 @@ struct StyleKey(Theme, Accent, Option<bool>);
 impl Appearance {
     /// Validate stored values before laying out any panels.
     pub fn normalize(&mut self) {
+        self.shortcuts.normalize();
         let defaults = Self::default();
         for (value, range, fallback) in [
             (&mut self.list_width, LIST_WIDTH, defaults.list_width),
@@ -350,6 +353,7 @@ impl Appearance {
                     "inställningar",
                 ],
             },
+            crate::commands::page(self.sv),
         ];
         let id = ui.make_persistent_id("mailwiz.appearance.pages");
         let mut state = ui.data_mut(|data| data.get_temp::<SettingsState>(id).unwrap_or_default());
@@ -381,6 +385,7 @@ impl Appearance {
         let sv = self.sv;
         let t = |en, se| if sv { se } else { en };
         match id {
+            "shortcuts" => self.shortcuts.settings(ui, sv),
             "appearance" => {
                 settings_card(ui, t("Theme", "Tema"), None, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -443,6 +448,7 @@ impl Appearance {
                     .clicked()
                 {
                     *self = Self {
+                        shortcuts: self.shortcuts.clone(),
                         sv,
                         ..Self::default()
                     };
@@ -564,6 +570,7 @@ mod tests {
     #[test]
     fn layout_choices_keep_colours_language_filters_and_frames() {
         let custom = Appearance {
+            shortcuts: Default::default(),
             sv: true,
             compact: true,
             snippet: false,
@@ -830,7 +837,7 @@ mod tests {
                         "{width} {layout:?} {name}"
                     );
                 }
-                for page in ["appearance", "inbox", "reading", "advanced"] {
+                for page in ["appearance", "inbox", "reading", "advanced", "shortcuts"] {
                     let input = egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,

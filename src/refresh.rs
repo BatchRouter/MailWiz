@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub(super) struct Refresh {
     timed: bool,
+    before: Option<mailwiz_delivery::InboxId>,
     queue: VecDeque<String>,
     total: usize,
     new: usize,
@@ -35,10 +36,15 @@ impl Refresh {
         &mut self,
         p: &mut Profile,
         selected: &mut Option<usize>,
+        sync_state: &mut remote::SyncState,
         result: jobs::Output,
     ) -> bool {
         let address = self.queue.pop_front().unwrap_or_default();
         let outcome = match result {
+            Ok(Change::Page(batch)) => {
+                self.skipped += batch.skipped;
+                sync_state.accept(p, &address, batch)
+            }
             Ok(Change::Mail(batch, skipped)) => {
                 self.skipped += skipped;
                 p.insert_with_updates(batch).map_err(|e| e.to_string())
@@ -87,6 +93,7 @@ impl Refresh {
 pub(super) struct Schedule {
     next: Option<Instant>,
     minutes: u32,
+    alert: bool,
 }
 
 impl Schedule {
@@ -125,10 +132,21 @@ impl Desk {
             if minutes != self.schedule.minutes {
                 self.schedule.set(minutes, Instant::now());
             }
+            if minutes != 0 {
+                let _ = wiz_ui::checkbox(
+                    ui,
+                    &mut self.schedule.alert,
+                    t(
+                        sv,
+                        "Signal new mail in the taskbar or Dock",
+                        "Visa ny e-post i aktivitetsfältet eller Dock",
+                    ),
+                );
+            }
             ui.small(t(
                 sv,
-                "While viewing mail this session. Stops on a failed check or a new connection.",
-                "När du läser e-post i den här sessionen. Stoppas vid fel eller ny anslutning.",
+                "While the app is running this session. Stops on a failed check or a new connection.",
+                "Medan appen körs i den här sessionen. Stoppas vid fel eller ny anslutning.",
             ));
         });
     }
@@ -138,7 +156,7 @@ impl Desk {
             self.schedule = Schedule::default();
             return;
         }
-        if self.view != View::Inbox
+        if self.pending_send.is_some()
             || self.job.is_some()
             || self.confirm != Confirm::None
             || self.save_error
@@ -183,6 +201,14 @@ impl Desk {
         }
         self.advance(ctx, plan);
     }
+    pub(super) fn load_older(&mut self, ctx: &egui::Context, before: mailwiz_delivery::InboxId) {
+        if self.demo || self.job.is_some() || self.account.is_none() {
+            return;
+        }
+        let mut plan = Refresh::plan(&self.p.accounts, &self.sessions, self.account.as_deref());
+        plan.before = Some(before);
+        self.advance(ctx, plan);
+    }
     fn advance(&mut self, ctx: &egui::Context, mut plan: Refresh) {
         let sv = self.p.appearance.sv;
         while let Some(id) = plan.queue.front() {
@@ -196,13 +222,24 @@ impl Desk {
                     plan.total
                 );
                 let saved = self.saved_access(&account);
+                let before = plan.before;
                 self.job = Some(Job::start(ctx, &name, move || {
-                    jobs::sync(account, secret, saved)
+                    jobs::sync(account, secret, saved, before)
                 }));
                 self.refresh = Some(plan);
                 return;
             }
-            plan.accept(&mut self.p, &mut self.selected, Err("Signed out".into()));
+            plan.accept(
+                &mut self.p,
+                &mut self.selected,
+                &mut self.sync_state,
+                Err("Signed out".into()),
+            );
+        }
+        if plan.timed && plan.new > 0 && self.schedule.alert && !ctx.input(|i| i.focused) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
         }
         if plan.failures > 0 && self.schedule.minutes != 0 {
             self.schedule = Schedule::default();
@@ -230,7 +267,12 @@ impl Desk {
         mut plan: Refresh,
         result: jobs::Output,
     ) {
-        if plan.accept(&mut self.p, &mut self.selected, result) {
+        if plan.accept(
+            &mut self.p,
+            &mut self.selected,
+            &mut self.sync_state,
+            result,
+        ) {
             self.dirty();
         }
         self.advance(ctx, plan);
@@ -273,7 +315,7 @@ mod tests {
         assert!(desk.schedule.next.is_none() && desk.job.is_none());
     }
     #[test]
-    fn timer_waits_for_inbox_and_dispatches_only_one_worker_for_all_sessions() {
+    fn timer_runs_across_views_but_respects_confirmations_and_serializes_sessions() {
         let ctx = egui::Context::default();
         let mut desk = Desk::new(&ctx, true, View::Calendar);
         // Keep the disposable in-memory profile. Empty servers and secrets guarantee
@@ -290,9 +332,6 @@ mod tests {
         desk.account = Some("two@example.invalid".into());
         desk.schedule.set(5, Instant::now());
         desk.schedule.next = Some(Instant::now());
-        desk.check_scheduled(&ctx);
-        assert!(desk.job.is_none());
-        desk.go(View::Inbox);
         desk.confirm = Confirm::Send;
         desk.check_scheduled(&ctx);
         assert!(desk.job.is_none());
@@ -345,12 +384,22 @@ mod tests {
         p.insert(vec![Item::new(Default::default(), "old")])
             .unwrap();
         let mut selected = Some(0);
-        assert!(!plan.accept(&mut p, &mut selected, Err("Offline".into())));
+        assert!(!plan.accept(
+            &mut p,
+            &mut selected,
+            &mut remote::SyncState::default(),
+            Err("Offline".into())
+        ));
         let batch = vec![
             Item::new(Default::default(), "two"),
             Item::new(Default::default(), "two"),
         ];
-        assert!(plan.accept(&mut p, &mut selected, Ok(Change::Mail(batch, 3))));
+        assert!(plan.accept(
+            &mut p,
+            &mut selected,
+            &mut remote::SyncState::default(),
+            Ok(Change::Mail(batch, 3))
+        ));
         assert_eq!(p.mail[selected.unwrap()].account, "old");
         assert_eq!((plan.new, plan.skipped, plan.failures), (1, 3, 1));
         assert!(plan.queue.is_empty() && plan.summary(false).contains("one · Offline"));

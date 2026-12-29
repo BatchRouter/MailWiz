@@ -1,4 +1,4 @@
-# MailWiz 0.1.5 feature inventory
+# MailWiz 0.2.0 feature inventory
 
 These are the controls and behaviors present in the preview. [Research candidates](research.md) include additional ideas that have not shipped. Try the sample mailbox with `mailwiz --demo`. Sign-in and submission are disabled in demo mode.
 
@@ -16,7 +16,13 @@ These are the controls and behaviors present in the preview. [Research candidate
 | Appearance | 46. Choose a theme and accent. 47. Switch between English and Swedish. 48. Change row density and preview text. 49. Toggle the sidebar and reading pane. 50. Adjust text size, reader width and paragraph spacing. |
 | Delivery | 51. Review Reply-To and received Cc. 52. Attach file snapshots and check names and sizes. 53. Cancel before SMTP with Undo send. 54. Choose a delay or send immediately after review. 55. Opt in to browser access renewal during a session and optionally remember eligible sign-ins on Windows. |
 | People and setup | 56. Save and edit local contacts. 57. Search and favorite contacts. 58. Select a saved address when writing to someone. 59. Load an Entra desktop manifest. 60. Switch between four reading layouts. |
+| Inbox updates | 61. Load older mail in pages. 62. Reconcile fetched flags. 63. Explicitly change a server read flag. 64. Change a server star. 65. Signal new mail in the taskbar or Dock during timed checks. |
+| Organization | 66. Search exact phrases. 67. Combine alternatives with OR. 68. Group related messages. 69. Add follow-up reminders. 70. Label new mail with local rules. |
+| Reading | 71. View native HTML text styles. 72. Inspect link destinations. 73. Preview small plain-text files. 74. Detach a message into another window. 75. Read local sentence highlights. |
+| Productivity | 76. Find actions in the command palette. 77. Customize shortcuts. 78. Add a sender-specific signature. 79. Format a message with a plain fallback. 80. Schedule a reviewed send for this session. |
+| Planning and privacy | 81. Create recurring events. 82. Review supported finite series. 83. Track local tasks. 84. Lock a Linux or macOS mailbox with a passphrase. 85. Choose a temporary session instead. |
+| Calendar connections | 86. Review iCalendar and simple vCalendar files. 87. Import compatible CSV or TSV schedules. 88. Fetch Google primary events. 89. Fetch Outlook calendar occurrences. 90. Review changes and remove synced copies by account. |
 
-The [account guide](providers.md) explains Google Desktop JSON import and reconnecting with a remembered public client ID. The [user guide](guide.md) covers the inbox timer, search scope, draft and quotation limits.
+Calendar connections require a [separate registered client and consent](calendar-sync.md). The [account guide](providers.md) explains Google Desktop JSON import and reconnecting with a remembered public client ID. The [user guide](guide.md) covers the inbox timer, search scope, draft and quotation limits.
 
-The reader runs in a capability-free WebAssembly guest. Received attachments are metadata-only. No original MIME archive, live tracking images, two-way folder synchronization or calendar server is provided. MailWiz preserves local changes on Windows. The other desktop builds currently use a temporary session. See [the guide](guide.md) for precise limits.
+The reader runs in a capability-free WebAssembly guest. Small text attachments can have inert previews. No original MIME archive, live tracking images, two-way folder synchronization or remote calendar editing is provided. Windows uses DPAPI. Linux and macOS offer a passphrase-protected profile. See [the guide](guide.md) for precise limits.

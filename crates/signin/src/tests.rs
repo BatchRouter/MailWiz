@@ -811,3 +811,74 @@ fn vault_bundled_identity_must_match_the_build_without_a_runtime_override() {
         }
     }
 }
+
+#[test]
+fn separate_calendar_consent_is_read_only_with_pkce_and_no_saved_renewal() {
+    for ms in [true, false] {
+        let id = if ms { AZURE } else { GOOGLE };
+        let registration = Registration::new(ms, EMAIL, id, SECRET).unwrap();
+        let challenge = RefCell::new(String::new());
+        let access = interactive(
+            registration,
+            Permission::Calendar,
+            |url| {
+                let params = parameters(url);
+                assert_eq!(params["prompt"], "select_account");
+                assert_eq!(params["code_challenge_method"], "S256");
+                challenge.replace(params["code_challenge"].clone());
+                assert_eq!(params["login_hint"], EMAIL);
+                let scopes = params["scope"].split_ascii_whitespace().collect::<Vec<_>>();
+                assert_eq!(scopes, calendar::scopes(ms));
+                assert!(
+                    !scopes
+                        .iter()
+                        .any(|s| [IMAP, SMTP, GMAIL, "offline_access"].contains(s))
+                );
+                if ms {
+                    assert_eq!(
+                        scopes,
+                        [
+                            "https://graph.microsoft.com/User.Read",
+                            "https://graph.microsoft.com/Calendars.ReadBasic"
+                        ]
+                    );
+                    assert!(!params.contains_key("access_type"));
+                } else {
+                    assert_eq!(
+                        scopes,
+                        [
+                            "openid",
+                            "email",
+                            "https://www.googleapis.com/auth/calendar.events.owned.readonly"
+                        ]
+                    );
+                    assert_eq!(params["access_type"], "online");
+                }
+                let _tab = fake_browser(url, "code=approved");
+                Ok(())
+            },
+            &|request: HttpRequest| {
+                assert_eq!(
+                    request.uri().to_string(),
+                    token_url(ms).unwrap().url().to_string()
+                );
+                let form: BTreeMap<_, _> = form_urlencoded::parse(request.body())
+                    .into_owned()
+                    .collect();
+                assert_eq!(form["client_id"], id);
+                assert_eq!(form["grant_type"], "authorization_code");
+                assert_eq!(
+                    URL_SAFE_NO_PAD.encode(Sha256::digest(form["code_verifier"].as_bytes())),
+                    *challenge.borrow()
+                );
+                ok_response(INITIAL)
+            },
+            Duration::from_secs(3),
+        )
+        .unwrap();
+        assert_eq!(access.access.as_str(), "sample-token");
+        // Even a provider that unexpectedly supplied a refresh grant cannot
+        // make this browser exchange resumable, including in the host vault.
+        assert!(!Session::browser(registration, access).resumable());
+    }
+}

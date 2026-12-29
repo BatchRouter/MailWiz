@@ -92,5 +92,58 @@ pub fn load() -> Profile {
             }
         }
     }
+    seed_calendar(&mut p, now.date_naive());
     p
+}
+
+fn seed_calendar(p: &mut Profile, today: chrono::NaiveDate) {
+    use chrono::Datelike;
+    let mut source = String::from("BEGIN:VCALENDAR\nVERSION:2.0\n");
+    for (i, (date, hour, title, place)) in [
+        (2, 9, "Team coffee", "Studio North"),
+        (5, 11, "Photo walk", "West pier"),
+        (9, 10, "Print review", "Studio North"),
+        (12, 12, "Lunch with Lina", "Corner café"),
+        (16, 9, "Design review", "Studio North"),
+        (18, 16, "Gallery visit", "Arts centre"),
+        (22, 11, "Book club", "Library"),
+        (25, 9, "Coastal walk", "Harbour"),
+        (today.day(), 10, "Studio check-in", "Studio North"),
+        (today.day(), 14, "Call Mira", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let d = today.with_day(date).unwrap().format("%Y%m%d").to_string();
+        source += &format!(
+            "BEGIN:VEVENT\nUID:demo{i}@example.invalid\nDTSTART:{d}T{hour:02}0000\nDTEND:{d}T{hour:02}3000\nSUMMARY:{title}\nLOCATION:{place}\nEND:VEVENT\n"
+        );
+    }
+    for (date, title) in [
+        (7, "Order paper"),
+        (20, "Send proofs"),
+        (27, "Pick up tickets"),
+    ] {
+        let d = today.with_day(date).unwrap().format("%Y%m%d").to_string();
+        source += &format!(
+            "BEGIN:VTODO\nUID:task{date}@example.invalid\nDUE;VALUE=DATE:{d}\nSUMMARY:{title}\nEND:VTODO\n"
+        );
+    }
+    source += "END:VCALENDAR\n";
+    let _ = p.agenda.import(&source);
+    p.agenda.reset_view();
+}
+
+#[cfg(test)]
+#[test]
+fn sample_month_works_for_every_date_and_starts_without_review() {
+    for d in [1, 2, 20, 28, 29] {
+        let mut profile = Profile::default();
+        seed_calendar(
+            &mut profile,
+            chrono::NaiveDate::from_ymd_opt(2028, 2, d).unwrap(),
+        );
+        assert_eq!(profile.agenda.len(), 13);
+        assert!(!profile.agenda.reviewing());
+    }
 }

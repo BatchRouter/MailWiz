@@ -36,13 +36,19 @@ node crates/reader/tests/abi.mjs target/reader-ci/wasm32-unknown-unknown/release
 
 ## Verify the packages
 
-BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.1.5` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
+BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.2.0` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
 
 The custom build commands in [pack.py](../scripts/pack.py) call the pinned BuildWiz packaging, window and installation checks. Before reading feature flags, the helper restores any missing empty settings from BuildWiz’s generated application environment. It preserves explicit feature selections. Its notice step merges the locked native and embedded WebAssembly dependencies, including a separate Rust 1.100.1 guest attribution. The in-tree agenda, delivery and sign-in crates share the root Apache-2.0 license. An unexpected local dependency stops the build. Cargo registry packages and the pinned CoreWiz and DesignWiz libraries go through the standard notice checks. [Supplemental texts](../packaging/third-party/sources.json) come from the revisions in Cargo's source archives for wasmi and wasm-tools. Recheck both the native and guest lockfiles when dependencies change. The Mac icon can be regenerated with `python3 scripts/pack-icons.py` and Pillow.
 
 ### Checking 0.1.1 regressions
 
 Run the notice audit from the repository root with BUILDWIZ pointing at the pinned scripts. The audit derives the app identity and allowed Git dependencies from the manifest. Run the synthetic tests in each crate and use `cargo test --locked -- --include-ignored --nocapture` at the root for the search timing sample as well. Test the narrow inbox, open-file control, filter reset and a long Unicode paragraph in the disposable demo. Use the submission tests to check interrupted and accepted requests without contacting a real provider.
+
+### Checking 0.2.0 changes
+
+Use only synthetic messages and offline IMAP transcripts. Check the original and updated WebAssembly modules against the ABI test. Include changed mailbox generations, a deleted page cursor, stale message revisions, ambiguous server responses and lost write acknowledgements. Inspect short and wide windows with the command palette, a newsletter, an attachment, a calendar review and a delayed send. Exercise temporary storage and an authenticated profile with correct and incorrect passphrases on Linux and macOS. Check the old Windows profile fixture and migration of read and star flags.
+
+Run the optional search samples with `cargo test --locked -- --ignored --nocapture --test-threads=1`. The million-message test generates 400 windows of 2,500 records each. It measures the query implementation against unique inputs and checks the result count. It does not open a million-message database. The mailbox limits still apply.
 
 ### Checking 0.1.5 changes
 
