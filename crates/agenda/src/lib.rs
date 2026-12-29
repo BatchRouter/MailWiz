@@ -17,6 +17,15 @@ pub struct Agenda {
     events: Vec<Event>,
     #[serde(skip)]
     state: view::State,
+    // A proposed import is private to the current view, even when the profile
+    // is saved for an unrelated reason such as an inbox refresh.
+    #[serde(skip)]
+    pending: Option<Review>,
+}
+
+struct Review {
+    events: Vec<Event>,
+    duplicates: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,6 +120,22 @@ impl Agenda {
     }
 
     pub fn import_localized(&mut self, ics: &str, sv: bool) -> Result<usize, String> {
+        let count = self.review(ics, sv)?;
+        self.confirm_review();
+        Ok(count)
+    }
+
+    /// Stage new events in memory. An outstanding review must be resolved first.
+    /// No pending event is included in len(), exports, or the saved profile.
+    pub fn review(&mut self, ics: &str, sv: bool) -> Result<usize, String> {
+        if self.reviewing() {
+            return Err(lang(
+                sv,
+                "Finish or cancel the current calendar import first.",
+                "Slutför eller avbryt den pågående kalenderimporten först.",
+            )
+            .into());
+        }
         let events = ics::parse(ics).map_err(|why| why.message(sv).to_owned())?;
         let mut ids = HashSet::new();
         let mut keys = HashSet::new();
@@ -122,7 +147,7 @@ impl Agenda {
         for event in &events {
             if !ids.contains(&event.uid) && keys.insert(event.key()) {
                 ids.insert(&event.uid);
-                added.push(event);
+                added.push(event.clone());
             }
         }
         let count = added.len();
@@ -130,11 +155,28 @@ impl Agenda {
             return Err(ics::Failure::Limit.message(sv).into());
         }
         if count > 0 {
-            self.state.after_import(added[0].first_day());
-            self.events.extend(added.into_iter().cloned());
-            self.sort();
+            self.pending = Some(Review {
+                events: added,
+                duplicates: events.len() - count,
+            });
         }
         Ok(count)
+    }
+
+    pub fn reviewing(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn cancel_review(&mut self) {
+        self.pending = None;
+    }
+
+    fn confirm_review(&mut self) {
+        if let Some(review) = self.pending.take() {
+            self.state.after_import(review.events[0].first_day());
+            self.events.extend(review.events);
+            self.sort();
+        }
     }
 
     /// Export inert calendar fields. The caller owns file selection and persistence.

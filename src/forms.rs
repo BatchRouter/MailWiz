@@ -22,7 +22,7 @@ impl Desk {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(
-                            self.job.is_none(),
+                            self.job.is_none() && !self.p.agenda.reviewing(),
                             Button::secondary(Icon::Open, t(sv, "Import .ics", "Importera .ics")),
                         )
                         .clicked()
@@ -34,7 +34,9 @@ impl Desk {
                     }
                     if ui
                         .add_enabled(
-                            !self.p.agenda.is_empty() && self.job.is_none(),
+                            !self.p.agenda.is_empty()
+                                && self.job.is_none()
+                                && !self.p.agenda.reviewing(),
                             Button::quiet(Icon::Extract, t(sv, "Export .ics", "Exportera .ics")),
                         )
                         .clicked()
@@ -52,7 +54,19 @@ impl Desk {
                 });
                 ui.add_space(8.);
                 let count = self.p.agenda.len();
+                let reviewing = self.p.agenda.reviewing();
                 self.p.agenda.show(ui, sv);
+                if reviewing && !self.p.agenda.reviewing() {
+                    self.notice = if self.p.agenda.len() > count {
+                        format!(
+                            "{} {}",
+                            self.p.agenda.len() - count,
+                            t(sv, "added to calendar", "tillagda i kalendern")
+                        )
+                    } else {
+                        t(sv, "Calendar unchanged.", "Kalendern är oförändrad.").into()
+                    };
+                }
                 if count != self.p.agenda.len() {
                     self.dirty()
                 }

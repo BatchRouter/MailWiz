@@ -1,6 +1,8 @@
 # Sign in to Gmail and Outlook
 
-Open **Accounts** and choose your provider. Demo mode lets you explore the forms with sample data. Start MailWiz normally to connect your mailbox.
+Open **Accounts** and enter the full email address first. MailWiz suggests Gmail, Outlook, iCloud, Yahoo or Fastmail for recognized domains using a local list. The six provider choices remain available. Override a suggestion for a custom domain or choose **Custom** for another IMAP server. Changing provider keeps the address and clears credentials and server overrides.
+
+A suggestion only fills in settings. MailWiz contacts the mail service when you explicitly choose **Connect account** or **Continue with Google/Microsoft**. Setup and help links open their own sites when clicked. Demo mode lets you explore setup with sample data. Start MailWiz normally to connect or import credentials.
 
 | Account | First choice in this preview | What you need |
 | --- | --- | --- |
@@ -12,7 +14,7 @@ The public preview ships without Google or Microsoft registrations. Provider app
 
 ## Gmail in a few steps
 
-1. Choose **Gmail** and enter your full mailbox address. The preview selects **App password** automatically.
+1. Type your Gmail address and check that **Gmail** is selected. The preview selects **App password** automatically.
 2. With 2-Step Verification enabled, follow **Create app password** to your [Google Account](https://myaccount.google.com/apppasswords). Name it MailWiz and copy the generated 16 characters.
 3. Paste the app password in the masked field and choose **Connect account**. MailWiz accepts the spaces Google uses to group characters. It checks the mailbox over TLS before starting the session.
 4. Sign out in **Accounts** to clear the session. Revoke the app password in Google Account settings if you stop using it or suspect exposure.
@@ -21,18 +23,23 @@ Google recommends browser sign-in where available. App passwords may be unavaila
 
 ## Browser sign-in
 
-Choose **Gmail** and **Sign in with Google**, or choose **Outlook**. Enter the mailbox address and the public desktop client ID from the relevant setup below. For Google, also enter the masked application secret if issued. Choose **Continue with Google** or **Continue with Microsoft** and finish consent in the default browser within three minutes. Pick the same address you entered in MailWiz. Return to MailWiz for the mailbox result.
+Enter the mailbox address and choose **Gmail → Sign in with Google** or **Outlook**. MailWiz identifies the active desktop registration. A build with a built-in registration can go directly to the browser. Otherwise, import a Google Desktop app file or enter the public application ID using the provider instructions below. If issued, enter the Google desktop client secret in the masked field. Choose **Continue with Google** or **Continue with Microsoft** and finish consent in the default browser within three minutes. Pick the same address you entered in MailWiz. Return to MailWiz for the mailbox result.
 
 MailWiz checks the sender address and both server settings before opening the browser. The delivery worker checks the full preset again before using an access token. Select the original provider again if you see an unexpected server or username in a saved profile.
 
 MailWiz checks the registration format before launching your browser. The provider verifies the actual registration and permissions. If a connection fails, your public client ID and mailbox address remain in the form for another attempt. Re-enter any masked values. Leaving Accounts clears the form. Sessions end when you sign out, close the app or the provider expires the token. Sign in again to renew access.
 
+### Reconnect or forget an account
+
+Choose **Reconnect** on a saved account. After a successful browser authorization and mailbox connection, MailWiz remembers the public client ID with the account settings. Reconnect restores that ID only for a matching Gmail or Microsoft OAuth preset when the build has no bundled registration. For Gmail, select your JSON file again if that registration needs its desktop secret. **Sign out** ends the session. **Forget** removes the saved account and its public ID while keeping downloaded mail. App passwords, desktop secrets, bearer tokens and imported JSON stay out of the saved settings.
+
 ## Gmail and Google Workspace
 
 1. Open [Google Cloud clients](https://console.cloud.google.com/auth/clients). In your project, configure the OAuth consent screen and audience. For an external app in testing, add the Google account as a test user. Create an OAuth client with the **Desktop app** type.
-2. Enter the client ID ending in `.apps.googleusercontent.com`. If Google issued a client secret for this desktop registration, enter it in the masked Google field. Use the same registration for both values.
-3. Allow the desktop loopback return to `http://127.0.0.1:<temporary port>/`. The app requests `https://mail.google.com/`, Google's full mail scope for IMAP and SMTP. Review the broad access shown on the consent screen. Public distribution with this restricted scope requires provider verification and may require a security assessment.
-4. Use IMAP `imap.gmail.com` on port 993 and SMTP `smtp.gmail.com` on port 465 with implicit TLS. Workspace policies can limit mail access.
+2. Download the Desktop app client JSON from Google Cloud. In MailWiz, choose **Import Google Desktop JSON** and select that file from a trusted local folder. Check the client ID against your project before proceeding. MailWiz reads up to 64 KiB, extracts the ID and desktop secret, and uses its own Google endpoints. Your original JSON stays where you selected it. Keep it private.
+3. For manual entry, enter the client ID ending in `.apps.googleusercontent.com`. If Google issued a client secret for this desktop registration, enter it in the masked Google field. Use the same registration for both values.
+4. Allow the desktop loopback return to `http://127.0.0.1:<temporary port>/`. The app requests `https://mail.google.com/`, Google's full mail scope for IMAP and SMTP. Review the broad access shown on the consent screen. Public distribution with this restricted scope requires provider verification and may require a security assessment.
+5. Use IMAP `imap.gmail.com` on port 993 and SMTP `smtp.gmail.com` on port 465 with implicit TLS. Workspace policies can limit mail access.
 
 [Google desktop OAuth steps](https://developers.google.com/identity/protocols/oauth2/native-app) · [Gmail XOAUTH2 and verification](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) · [Mail server settings](https://developers.google.com/workspace/gmail/imap/imap-smtp)
 

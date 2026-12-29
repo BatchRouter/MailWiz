@@ -97,6 +97,7 @@ struct Desk {
     full: bool,
     job: Option<Job>,
     refresh: Option<refresh::Refresh>,
+    schedule: refresh::Schedule,
     notice: String,
     dirty: Option<Instant>,
     save_error: bool,
@@ -160,6 +161,7 @@ impl Desk {
             full: false,
             job: None,
             refresh: None,
+            schedule: Default::default(),
             notice: String::new(),
             dirty: None,
             save_error: false,
@@ -188,6 +190,9 @@ impl Desk {
         }
     }
     fn go(&mut self, v: View) {
+        if v != View::Calendar {
+            self.p.agenda.cancel_review();
+        }
         self.view = v;
         self.confirm = Confirm::None;
         self.full = false;
@@ -276,6 +281,15 @@ impl Desk {
         self.dirty();
     }
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.p.agenda.reviewing() {
+            self.notice = t(
+                self.p.appearance.sv,
+                "Finish or cancel the calendar review first.",
+                "Slutför eller avbryt kalendergranskningen först.",
+            )
+            .into();
+            return;
+        }
         if self.job.is_none() {
             self.job = Some(Job::start(ctx, "Reading local file…", move || {
                 jobs::open(&path)
@@ -292,11 +306,12 @@ impl Desk {
         }
     }
     fn import(&mut self, ics: &str) {
-        match self.p.agenda.import_localized(ics, self.p.appearance.sv) {
-            Ok(n) => {
-                self.notice = format!("{n} new events");
+        let sv = self.p.appearance.sv;
+        match self.p.agenda.review(ics, sv) {
+            Ok(0) => self.notice = t(sv, "No new events.", "Inga nya händelser.").into(),
+            Ok(_) => {
+                self.notice.clear();
                 self.go(View::Calendar);
-                self.dirty();
             }
             Err(e) => self.notice = e,
         }
@@ -332,12 +347,12 @@ impl Desk {
                     Err(e) => self.notice = e.to_string(),
                 }
             }
-            Ok(Change::SignedIn(a, s, batch, skipped)) => {
+            Ok(Change::SignedIn(a, s, public_id, batch, skipped)) => {
                 self.login = Login::default();
                 self.sessions.insert(a.email.clone(), s);
                 self.account = Some(a.email.clone());
-                self.p.accounts.retain(|v| v.email != a.email);
-                self.p.accounts.insert(0, a);
+                self.schedule = Default::default();
+                self.p.connected(a, &public_id);
                 self.folder(Folder::Inbox);
                 self.selected = None;
                 self.notice = match self.p.insert(batch) {
@@ -407,6 +422,9 @@ impl eframe::App for Desk {
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
             self.open(&ctx, path)
+        }
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            self.check_scheduled(&ctx);
         }
         wiz_ui::window::edges(ui);
         self.header(ui);
@@ -527,6 +545,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opening_an_invitation_requires_review_and_leaving_cancels() {
+        let mut d = Desk::new(&egui::Context::default(), true, View::Inbox);
+        let invite = d.p.mail[2].data.calendar.clone();
+        let initial = d.p.agenda.len();
+        d.import(&invite);
+        assert!(d.view == View::Calendar && d.p.agenda.reviewing());
+        assert_eq!(d.p.agenda.len(), initial);
+        assert!(d.dirty.is_none());
+        d.open(&egui::Context::default(), "other.ics".into());
+        assert!(d.job.is_none() && d.p.agenda.reviewing());
+        d.go(View::Inbox);
+        assert!(!d.p.agenda.reviewing());
+        assert_eq!(d.p.agenda.len(), initial);
+        assert!(d.dirty.is_none());
+    }
     #[test]
     fn discard_isolates_the_next_editor_and_clears_the_send_marker() {
         let mut d = Desk::new(&egui::Context::default(), true, View::Compose);
