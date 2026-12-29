@@ -41,18 +41,27 @@ For a long work session, select **Stay signed in this session** before continuin
 
 MailWiz checks the access token before a mailbox operation. It can ask the same provider for a replacement in the final minute of the token lifetime. Optional interval checks can also trigger renewal. Renewal cannot send a message or retry a submission. If access was revoked, renewal failed or an account policy changed, sign in again from **Accounts**. For an interrupted send, check delivery with your provider before taking any further action.
 
-**Sign out**, **Forget** and closing MailWiz release the local session. MailWiz keeps renewal credentials in memory only. Browser cookies and previously approved permissions are separate. To withdraw provider consent, visit [Google account connections](https://myaccount.google.com/connections) or the [Microsoft consent portal](https://account.live.com/consent/Manage). For a managed mailbox, follow your organization’s guidance.
+**Sign out**, **Forget** and closing MailWiz release the local session. By default, MailWiz keeps renewal credentials in memory only. On Windows, saving sign-in takes a separate confirmation after you connect. Browser cookies and previously approved permissions are separate. To withdraw provider consent, visit [Google account connections](https://myaccount.google.com/connections) or the [Microsoft consent portal](https://account.live.com/consent/Manage). For a managed mailbox, follow your organization’s guidance.
+
+### Remember a sign-in on Windows
+
+1. Connect the mailbox first. For browser sign-in, choose **Stay signed in this session** during setup. The provider must allow renewal and issue a refresh token. You can also use an app password on a supported preset. Custom servers use session sign-in only.
+2. Open **Accounts** and find the connected address. On an eligible Windows account, choose **Remember on this PC…**. Read the privacy notice and choose **Save sign-in**. Choose **Cancel** to keep access in memory for this session. Saving is off by default.
+3. When you reopen MailWiz, choose **Connect saved account** on that address. MailWiz waits for your click after each restart. **Sign-in options** lets you review the settings or authorize again if your provider requires it. A failed or interrupted browser renewal can leave the saved sign-in unusable. Remove it and authorize again. A successful manual connection replaces the previous saved sign-in with a session. Choose **Remember on this PC…** again to save the new sign-in.
+4. Choose **Remove saved sign-in** to delete the saved access even if the account is disconnected. **Sign out** and **Forget** also remove it. If Windows reports a removal problem, the local session still ends when you sign out or forget an account. MailWiz keeps the account visible so you can retry removal before leaving the device. Provider permissions and browser cookies are separate.
+
+MailWiz saves an app password or renewal credentials in Windows Credential Manager for the current Windows user. Other programs running as this user may read the saved sign-in. On a shared computer, use your own Windows login or leave this option off. The mailbox profile contains a reference to the saved sign-in. Closing the window keeps the saved access until you sign out or remove it. The macOS and Linux previews use session credentials only.
 
 ### Reconnect or forget an account
 
 After a successful browser authorization and mailbox connection, MailWiz remembers the public client ID with the account settings. In Windows these settings survive a restart. In the macOS and Linux previews they last for this session.
 
-- On a signed-out Outlook account, choose **Continue with Microsoft** to reopen your browser in one click. This requires the original server preset and either an intact saved ID or a bundled registration with no previous ID on file.
+- On a disconnected Outlook account without a saved Windows sign-in, choose **Continue with Microsoft** to reopen your browser in one click. This requires the original server preset and either an intact saved ID or a bundled registration with no previous ID on file.
 - **Continue with Google** can also appear on signed-out accounts that used a complete bundled registration. For a personal Google registration, choose **Reconnect** and select the JSON again if Google issued a desktop secret.
-- Choose **Sign-in options** to review setup or request session renewal. The direct buttons always start with renewal off. If an account needs review, choose **Reconnect**. Only matching Google and Microsoft browser presets can restore an ID. If this build now has its own registration, review the sign-in form before authorizing a change.
+- Choose **Sign-in options** to review setup or request session renewal. The Google and Microsoft buttons start each new browser authorization with renewal off. If an account needs review, choose **Reconnect**. Only matching Google and Microsoft browser presets can restore an ID. If this build now has its own registration, review the sign-in form before authorizing a change.
 - While a form is in progress, finish it or choose **Clear form** to switch accounts. Clearing the form discards its temporary inputs. Signing out of another address preserves your setup.
 
-**Sign out** ends the session. **Forget** removes the saved account and its public ID while keeping downloaded mail. App passwords, desktop secrets, bearer tokens and imported JSON stay out of the saved settings.
+**Sign out** ends the session. **Forget** removes the saved account and its public ID while keeping downloaded mail. MailWiz keeps app passwords, desktop secrets, bearer tokens and imported JSON out of the mailbox profile.
 
 ## Gmail and Google Workspace
 

@@ -158,6 +158,9 @@ pub struct Profile {
     pub accounts: Vec<Account>,
     // Public, user-supplied desktop identifiers only. No bearer tokens or application secrets.
     pub client_ids: std::collections::BTreeMap<String, String>,
+    // Random Credential Manager references only. Never serialize a credential.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub vault_keys: std::collections::BTreeMap<String, String>,
     pub mail: Vec<Item>,
     pub draft: Draft,
     pub submission: crate::submission::Submission,
@@ -173,6 +176,7 @@ impl Default for Profile {
             agenda: Agenda::default(),
             accounts: Vec::new(),
             client_ids: Default::default(),
+            vault_keys: Default::default(),
             mail: Vec::new(),
             draft: Draft::default(),
             submission: Default::default(),
@@ -301,6 +305,18 @@ impl Profile {
         );
         p.client_ids
             .retain(|email, id| addresses.get(email).is_some_and(|a| matches_client(a, id)));
+        let mut keys = std::collections::HashSet::new();
+        ensure!(
+            p.vault_keys
+                .iter()
+                .all(|(email, key)| addresses.contains_key(email)
+                    && key.len() == 32
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                    && keys.insert(key)),
+            "Invalid saved sign-in references"
+        );
         ensure!(p.mail.len() <= 2500, "Mailbox count exceeds limit");
         mailwiz_delivery::validate_files(&p.draft.files).map_err(anyhow::Error::msg)?;
         if !matches!(p.undo_seconds, 0 | 5 | 10 | 20 | 30) {

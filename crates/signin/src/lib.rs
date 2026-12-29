@@ -1,4 +1,4 @@
-//! Session-only authorization for IMAP and SMTP, using the system browser.
+//! System browser authorization for IMAP and SMTP with optional host-managed renewal.
 //! See docs/providers.md for registration, permissions, and account restrictions.
 #![forbid(unsafe_code)]
 
@@ -83,11 +83,24 @@ pub fn valid_id(microsoft: bool, id: &str) -> bool {
         })
 }
 
+fn validate_email(email: &str) -> Result<(), String> {
+    if email.len() > 320
+        || email.split_once('@').is_none_or(|(user, domain)| {
+            user.is_empty() || domain.is_empty() || domain.contains('@')
+        })
+        || email.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Enter the email address to use for sign-in.".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 struct Registration<'a> {
     microsoft: bool,
     email: &'a str,
     id: &'a str,
+    bundled: bool,
     secret: &'a str,
 }
 
@@ -99,14 +112,7 @@ impl<'a> Registration<'a> {
         google_secret: &'a str,
     ) -> Result<Self, String> {
         let email = email.trim();
-        if email.len() > 320
-            || email.split_once('@').is_none_or(|(user, domain)| {
-                user.is_empty() || domain.is_empty() || domain.contains('@')
-            })
-            || email.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err("Enter the email address to use for sign-in.".into());
-        }
+        validate_email(email)?;
         let supplied_id = client_id.trim();
         let id = if supplied_id.is_empty() {
             bundled_id(microsoft).trim()
@@ -136,6 +142,7 @@ impl<'a> Registration<'a> {
             microsoft,
             email,
             id,
+            bundled: supplied_id.is_empty(),
             secret,
         })
     }

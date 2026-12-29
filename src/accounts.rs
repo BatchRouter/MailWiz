@@ -11,7 +11,7 @@ pub(super) const MICROSOFT: usize = 2;
 const ICLOUD: usize = 3;
 const YAHOO: usize = 4;
 const FASTMAIL: usize = 5;
-const CUSTOM: usize = 6;
+pub(super) const CUSTOM: usize = 6;
 
 // A local hint only. Use complete domains so suffixes, lookalikes and
 // partial addresses never select a remote service.
@@ -57,7 +57,7 @@ fn preset(provider: usize, email: &str, browser: bool) -> Account {
     }
 }
 
-fn saved_provider(account: &Account) -> usize {
+pub(super) fn saved_provider(account: &Account) -> usize {
     (GOOGLE..=FASTMAIL)
         .find(|&n| preset(n, &account.email, account.oauth) == *account)
         .unwrap_or(CUSTOM)
@@ -558,8 +558,8 @@ impl Login {
             );
             ui.small(if self.renew {
                 tr(
-                    "Allows offline access to renew sign-in during mail checks and sends. Renewal stays in memory until sign-out or exit.",
-                    "Tillåter offlineåtkomst för förnyelse när du hämtar eller skickar e-post. Uppgifterna finns i minnet tills du loggar ut eller stänger appen.",
+                    "Allows offline access to renew sign-in during mail checks and sends. By default, sign-out or exit clears it.",
+                    "Tillåter offlineåtkomst för förnyelse när du hämtar eller skickar e-post. Som standard rensas uppgifterna när du loggar ut eller stänger appen.",
                 )
             } else {
                 tr(
@@ -621,6 +621,44 @@ impl Login {
     }
 }
 
+// Defer mutations until the account list has finished rendering. Even a
+// successful confirmation must pass the credential store checks again.
+enum SavedAction {
+    Review(Login),
+    Authorize(Login),
+    Resume(usize),
+    Remember(usize),
+    RemoveAccess(usize),
+    SignOut(usize),
+    Forget(usize),
+}
+
+fn remember_prompt(ui: &mut egui::Ui, sv: bool) -> (bool, bool) {
+    let tr = |en, sw| t(sv, en, sw);
+    ui.label(tr(
+        "Save this sign-in in Windows Credential Manager? Other apps running as this Windows user may read it.",
+        "Spara inloggningen i Windows Autentiseringshanteraren? Andra appar som körs som den här Windows-användaren kan läsa den.",
+    ));
+    ui.label(tr(
+        "It stays saved until you sign out or remove it. Choose when to connect each time you open MailWiz.",
+        "Den sparas tills du loggar ut eller tar bort den. Du väljer när du ansluter varje gång du öppnar MailWiz.",
+    ));
+    let mut remember = false;
+    let mut cancel = false;
+    ui.horizontal_wrapped(|ui| {
+        remember = ui
+            .add(Button::primary(
+                Icon::Lock,
+                tr("Save sign-in", "Spara inloggning"),
+            ))
+            .clicked();
+        cancel = ui
+            .add(Button::quiet(Icon::Close, tr("Cancel", "Avbryt")))
+            .clicked();
+    });
+    (remember, cancel)
+}
+
 impl Desk {
     fn connect_mailbox(&mut self, ctx: &egui::Context) {
         if self.demo || self.job.is_some() {
@@ -662,9 +700,7 @@ impl Desk {
 
     fn saved_accounts(&mut self, ui: &mut egui::Ui, sv: bool) {
         let tr = |en, sw| t(sv, en, sw);
-        let mut remove = None;
-        let mut continue_now = false;
-        let mut review = false;
+        let mut action = None;
         if !self.p.accounts.is_empty() && self.login.in_progress() {
             ui.horizontal_wrapped(|ui| {
                 ui.small(tr(
@@ -687,78 +723,149 @@ impl Desk {
         let editing = self.login.in_progress();
         for (index, a) in self.p.accounts.iter().enumerate() {
             let connected = self.sessions.contains_key(&a.email);
+            let remembered = self.has_saved_access(a);
+            let offer = connected && !remembered && self.can_remember(a);
             ui.push_id(index, |ui| {
                 settings_card(ui, &a.email, Some(&a.imap_host), |ui| {
                     if self.confirm == Confirm::Remove(index) {
-                        ui.label(tr("Forget these server settings? Downloaded messages will stay on this device.","Glöm serverinställningarna? Hämtade meddelanden finns kvar på enheten."));
+                        ui.label(if remembered {
+                            tr(
+                                "Forget this account and remove its saved sign-in? Downloaded messages will stay on this device.",
+                                "Glöm kontot och ta bort den sparade inloggningen? Hämtade meddelanden finns kvar på enheten.",
+                            )
+                        } else {
+                            tr(
+                                "Forget these server settings? Downloaded messages will stay on this device.",
+                                "Glöm serverinställningarna? Hämtade meddelanden finns kvar på enheten.",
+                            )
+                        });
                         ui.horizontal_wrapped(|ui| {
                             if ui.add(Button::secondary(Icon::Trash, tr("Forget account", "Glöm konto"))).clicked() {
-                                remove = Some(index)
+                                action = Some(SavedAction::Forget(index))
                             }
                             if ui.add(Button::quiet(Icon::Close, tr("Cancel", "Avbryt"))).clicked() {
                                 self.confirm = Confirm::None
                             }
                         });
-                    } else {
-                        ui.horizontal_wrapped(|ui| {
-                            if connected && ui.add(Button::secondary(Icon::Lock, tr("Sign out", "Logga ut"))).clicked() {
-                                self.sessions.remove(&a.email);
-                                self.login.clear_for(&a.email);
-                                self.notice = tr("Signed out. Local messages are available.","Utloggad. Lokala meddelanden finns kvar.").into();
-                            }
-                            let stored = self.p.client_ids.get(&a.email);
-                            let mut login = Login::reconnect(a);
-                            login.restore_id(stored);
-                            let quick = !connected && login.quick_sign_in(stored);
-                            let label = if quick {
-                                tr("Sign-in options", "Inloggningsalternativ")
-                            } else {
-                                tr("Reconnect", "Anslut igen")
-                            };
-                            if quick && ui.add_enabled(!self.demo && !editing, Button::primary(Icon::Lock, login.action(sv))).clicked() && !self.demo && !editing {
-                                self.login = login;
-                                self.confirm = Confirm::None;
-                                continue_now = true;
-                            } else if ui.add_enabled(!editing, Button::secondary(Icon::Refresh, label)).clicked() && !editing {
-                                self.login = login;
-                                self.confirm = Confirm::None;
-                                self.notice.clear();
-                                review = true;
-                            }
-                            if ui.add(Button::quiet(Icon::Trash, tr("Forget", "Glöm"))).clicked() {
-                                self.confirm = Confirm::Remove(index);
-                            }
-                        });
+                        return;
                     }
+                    if self.confirm == Confirm::Remember(index) && offer {
+                        let (save,cancel)=remember_prompt(ui,sv);
+                        if save {
+                            action=Some(SavedAction::Remember(index));
+                        } else if cancel {
+                            self.confirm=Confirm::None;
+                        }
+                        return;
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if connected && ui.add(Button::secondary(Icon::Lock, tr("Sign out", "Logga ut"))).clicked() {
+                            action=Some(SavedAction::SignOut(index));
+                        }
+                        let stored = self.p.client_ids.get(&a.email);
+                        let mut login = Login::reconnect(a);
+                        login.restore_id(stored);
+                        let quick = !connected && !remembered && login.quick_sign_in(stored);
+                        let label = if quick || !connected && remembered {
+                            tr("Sign-in options", "Inloggningsalternativ")
+                        } else {
+                            tr("Reconnect", "Anslut igen")
+                        };
+                        if !connected && remembered && ui.add_enabled(!self.demo && !editing, Button::primary(Icon::Lock,tr("Connect saved account","Anslut sparat konto"))).clicked() {
+                            action=Some(SavedAction::Resume(index));
+                        } else if quick && ui.add_enabled(!self.demo && !editing,Button::primary(Icon::Lock,login.action(sv))).clicked() {
+                            action=Some(SavedAction::Authorize(login));
+                        } else if ui.add_enabled(!editing,Button::secondary(Icon::Refresh,label)).clicked() {
+                            action=Some(SavedAction::Review(login));
+                        }
+                        if offer && ui.add(Button::secondary(Icon::Lock,tr("Remember on this PC…","Kom ihåg på den här datorn…"))).clicked() {
+                            self.confirm=Confirm::Remember(index);
+                        }
+                        if remembered && ui.add(Button::quiet(Icon::Trash,tr("Remove saved sign-in","Ta bort sparad inloggning"))).clicked() {
+                            action=Some(SavedAction::RemoveAccess(index));
+                        }
+                        if ui.add(Button::quiet(Icon::Trash,tr("Forget","Glöm"))).clicked() {
+                            self.confirm=Confirm::Remove(index);
+                        }
+                    });
                 });
             });
         }
-        if continue_now {
-            self.connect_mailbox(ui.ctx());
-        } else if review {
-            ui.scroll_to_cursor(Some(egui::Align::Min));
-        }
-        if let Some(i) = remove {
-            let removed = self.p.accounts.remove(i);
-            self.sessions.remove(&removed.email);
-            self.p.client_ids.remove(&removed.email);
-            if self.account.as_ref() == Some(&removed.email) {
-                self.account = None
+        let Some(action) = action else { return };
+        if let SavedAction::Remember(index) = action {
+            if !self.demo && self.confirm == Confirm::Remember(index) {
+                self.remember_access(index);
             }
-            if self.p.draft.from == removed.email
-                && self.p.submission == crate::submission::Submission::Editing
-            {
-                self.p.draft.from.clear()
-            }
-            self.login.clear_for(&removed.email);
-            self.confirm = Confirm::None;
-            self.notice = tr(
-                "Account forgotten. Local messages remain.",
-                "Kontot har glömts. Lokala meddelanden finns kvar.",
-            )
-            .into();
-            self.dirty();
+            return;
         }
+        self.confirm = Confirm::None;
+        match action {
+            SavedAction::Review(login) if !editing => {
+                self.login = login;
+                self.notice.clear();
+                ui.scroll_to_cursor(Some(egui::Align::Min));
+            }
+            SavedAction::Authorize(login) if !editing && !self.demo => {
+                self.login = login;
+                self.connect_mailbox(ui.ctx());
+            }
+            SavedAction::Resume(index) if !editing && !self.demo => {
+                self.resume_access(ui.ctx(), index)
+            }
+            SavedAction::RemoveAccess(index) => {
+                self.remove_access(index);
+            }
+            SavedAction::SignOut(index) => self.sign_out(index),
+            SavedAction::Forget(index) => self.forget(index),
+            _ => {}
+        }
+    }
+
+    fn disconnect(&mut self, index: usize) -> bool {
+        let Some(a) = self.p.accounts.get(index) else {
+            return false;
+        };
+        // Stop local access even when Windows cannot delete a vault entry.
+        // Leave the reference visible for cleanup and keep the error notice.
+        self.sessions.remove(&a.email);
+        self.login.clear_for(&a.email);
+        self.confirm = Confirm::None;
+        self.remove_access(index)
+    }
+
+    pub(super) fn sign_out(&mut self, index: usize) {
+        if !self.disconnect(index) {
+            return;
+        }
+        self.notice = t(
+            self.p.appearance.sv,
+            "Signed out. Local messages are available.",
+            "Utloggad. Lokala meddelanden finns kvar.",
+        )
+        .into();
+    }
+
+    pub(super) fn forget(&mut self, index: usize) {
+        if !self.disconnect(index) {
+            return;
+        }
+        let removed = self.p.accounts.remove(index);
+        self.p.client_ids.remove(&removed.email);
+        if self.account.as_ref() == Some(&removed.email) {
+            self.account = None
+        }
+        if self.p.draft.from == removed.email
+            && self.p.submission == crate::submission::Submission::Editing
+        {
+            self.p.draft.from.clear()
+        }
+        self.notice = t(
+            self.p.appearance.sv,
+            "Account forgotten. Local messages remain.",
+            "Kontot har glömts. Lokala meddelanden finns kvar.",
+        )
+        .into();
+        self.dirty();
     }
 
     pub(super) fn accounts(&mut self, root: &mut egui::Ui) {
@@ -1258,6 +1365,115 @@ mod tests {
         assert!(
             login.secret.is_empty() && login.client_id.is_empty() && login.client_secret.is_empty()
         );
+    }
+
+    #[test]
+    fn remembering_requires_explicit_consent_in_both_languages() {
+        for sv in [true, false] {
+            let context = egui::Context::default();
+            wiz_ui::configure_product_local(&context, wiz_ui::Product::ShellWiz);
+            let mut action = None;
+            let frame = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(340., 480.),
+                    )),
+                    ..Default::default()
+                },
+                |root| {
+                    egui::CentralPanel::default().show_inside(root, |ui| {
+                        action = Some(remember_prompt(ui, sv));
+                    });
+                },
+            );
+            assert_eq!(action, Some((false, false)));
+            let labels = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(txt) => {
+                        assert!(txt.visual_bounding_rect().right() <= 341.);
+                        Some(txt.galley.text())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(labels.contains(&t(sv, "Save sign-in", "Spara inloggning")));
+            assert!(labels.contains(&t(sv, "Cancel", "Avbryt")));
+            assert!(
+                labels
+                    .iter()
+                    .any(|label| label.contains(t(sv, "Other apps", "Andra appar")))
+            );
+            assert!(labels.iter().any(|label| label.contains(t(
+                sv,
+                "sign out or remove",
+                "loggar ut eller tar bort"
+            ))));
+        }
+    }
+
+    #[test]
+    fn sign_out_retains_settings_and_forget_clears_only_the_editable_sender() {
+        let ctx = egui::Context::default();
+        for editing in [true, false] {
+            let mut desk = Desk::new(&ctx, true, View::Accounts);
+            let email = "sample@example.invalid";
+            desk.p.accounts.push(preset(MICROSOFT, email, true));
+            desk.p.client_ids.insert(email.into(), ENTRA_ID.into());
+            desk.sessions.insert(
+                email.into(),
+                Session::password(Secret::new("temporary".into())),
+            );
+            desk.login = setup(MICROSOFT);
+            desk.account = Some(email.into());
+            desk.p.draft.from = email.into();
+            desk.p.draft.body = "Keep this draft".into();
+            let count = desk.p.mail.len();
+            if !editing {
+                desk.p.submission = crate::submission::Submission::CheckDelivery;
+            }
+            desk.sign_out(0);
+            assert!(desk.sessions.is_empty() && !desk.login.in_progress());
+            assert_eq!(desk.p.accounts.len(), 1);
+            assert_eq!(desk.p.client_ids[email], ENTRA_ID);
+            assert_eq!(desk.account.as_deref(), Some(email));
+            assert_eq!(desk.p.draft.from, email);
+            desk.confirm = Confirm::Remove(0);
+            desk.forget(0);
+            assert!(desk.p.accounts.is_empty() && desk.p.client_ids.is_empty());
+            assert!(desk.account.is_none() && desk.sessions.is_empty());
+            assert!(desk.confirm == Confirm::None && desk.dirty.is_some());
+            assert_eq!(desk.p.draft.from, if editing { "" } else { email });
+            assert_eq!(desk.p.draft.body, "Keep this draft");
+            assert_eq!(desk.p.mail.len(), count);
+        }
+    }
+
+    #[test]
+    fn a_failed_removal_ends_the_session_and_preserves_the_cleanup_reference() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk::new(&ctx, true, View::Accounts);
+        let email = "sample@example.invalid";
+        desk.p.accounts.push(preset(GOOGLE, email, false));
+        desk.sessions.insert(
+            email.into(),
+            Session::password(Secret::new("temporary".into())),
+        );
+        // A demo cannot use Credential Manager. This dangling reference models
+        // a failed removal without ever touching the current user's store.
+        desk.p.vault_keys.insert(email.into(), "synthetic".into());
+        desk.login = setup(GOOGLE);
+        assert!(desk.path.is_none() && !desk.has_saved_access(&desk.p.accounts[0]));
+        assert!(!desk.can_remember(&desk.p.accounts[0]));
+        desk.sign_out(0);
+        assert!(desk.sessions.is_empty() && !desk.login.in_progress());
+        desk.forget(0);
+        assert_eq!(desk.p.accounts.len(), 1);
+        assert_eq!(desk.p.vault_keys[email], "synthetic");
+        assert!(desk.sessions.is_empty() && !desk.login.in_progress());
+        assert!(!desk.notice.is_empty() && desk.dirty.is_none());
     }
 
     #[test]

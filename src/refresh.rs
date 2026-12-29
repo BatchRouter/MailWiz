@@ -195,7 +195,10 @@ impl Desk {
                     plan.total - plan.queue.len() + 1,
                     plan.total
                 );
-                self.job = Some(Job::start(ctx, &name, move || jobs::sync(account, secret)));
+                let saved = self.saved_access(&account);
+                self.job = Some(Job::start(ctx, &name, move || {
+                    jobs::sync(account, secret, saved)
+                }));
                 self.refresh = Some(plan);
                 return;
             }
