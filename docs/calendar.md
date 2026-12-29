@@ -6,7 +6,7 @@ Choose **New event**, enter a title, optional location and either **All day** or
 
 ## Review an import
 
-Select **Review invitation** on a message or **Import .ics** in Calendar. MailWiz opens a review with the number of new events, each title, location when present, and the dates and times on this device. Dates include the year. For multi-day all-day events, the review shows the first and last days you will see on the calendar. Duplicate events are left out of the preview and counted separately.
+Select **Review invitation** on a message or **Import .ics** in Calendar. MailWiz opens a review with the number of new events, each title, location when present, and the dates and times on this device. Dates include the year. For multi-day all-day events, the review shows the first and last days you will see on the calendar. Duplicate events are left out of the preview and counted separately. In narrow windows the instructions wrap above the controls. Scroll down to check each event.
 
 Check the sender and every proposed event. Titles and locations come from the sender and can contain misleading claims. Treat links or instructions in these fields as plain text. Choose **Add 1 event** or **Add … events** to save the listed events locally. **Cancel** or leave Calendar to discard the entire review. Reviewing leaves the saved profile and calendar exports untouched. Finish or cancel the review before choosing a second file. Your unfinished local event keeps its date and draft fields.
 

@@ -372,9 +372,9 @@ impl Agenda {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(8.);
-                ui.set_max_width(740.);
+                ui.set_max_width(ui.available_width().min(740.));
                 ui.label(fonts::heading(ui.ctx(), title).size(20.));
-                ui.label(safety);
+                ui.add(egui::Label::new(safety).wrap());
                 if review.duplicates > 0 {
                     let skipped = lang(sv, "Duplicates skipped", "Överhoppade dubbletter");
                     let text = format!("{skipped}: {}", review.duplicates);
