@@ -1,10 +1,12 @@
-//! System browser authorization for IMAP and SMTP with optional host-managed renewal.
+//! System browser authorization for mail and independent, read-only calendar access.
 //! See docs/providers.md for registration, permissions, and account restrictions.
 #![forbid(unsafe_code)]
 
+mod calendar;
 mod callback;
 mod desktop;
 mod session;
+pub use calendar::{CalendarFeed, calendar};
 pub use desktop::{read_google_desktop, read_microsoft_desktop};
 pub use session::Session;
 
@@ -233,9 +235,25 @@ fn token_url(microsoft: bool) -> Result<TokenUrl, String> {
     TokenUrl::new(url.into()).map_err(|_| EXCHANGE_FAILED.into())
 }
 
+#[derive(Clone, Copy)]
+enum Permission {
+    Mail { renew: bool },
+    Calendar,
+}
+
 fn sign_in(
     app: Registration<'_>,
     renew: bool,
+    launch: impl FnOnce(&Url) -> Result<(), String>,
+    transport: &impl SyncHttpClient,
+    timeout: Duration,
+) -> Result<session::Grant, String> {
+    interactive(app, Permission::Mail { renew }, launch, transport, timeout)
+}
+
+fn interactive(
+    app: Registration<'_>,
+    purpose: Permission,
     launch: impl FnOnce(&Url) -> Result<(), String>,
     transport: &impl SyncHttpClient,
     timeout: Duration,
@@ -246,7 +264,8 @@ fn sign_in(
         .local_addr()
         .map_err(|_| "Local sign-in failed.")?
         .port();
-    let (auth, host, scopes): (_, _, &[&str]) = if app.microsoft {
+    let renew = matches!(purpose, Permission::Mail { renew: true });
+    let (auth, host, mail): (_, _, &[&str]) = if app.microsoft {
         (
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             "localhost",
@@ -258,6 +277,10 @@ fn sign_in(
             "127.0.0.1",
             &[GMAIL],
         )
+    };
+    let scopes = match purpose {
+        Permission::Mail { .. } => mail,
+        Permission::Calendar => calendar::scopes(app.microsoft),
     };
     let authority = format!("{host}:{port}");
     let mut client = BasicClient::new(ClientId::new(app.id.to_owned()))
@@ -289,6 +312,9 @@ fn sign_in(
     } else {
         request = request.add_extra_param("access_type", "online");
     }
+    if matches!(purpose, Permission::Calendar) {
+        request = request.add_extra_param("prompt", "select_account");
+    }
     let (url, state) = request.url();
     launch(&url)?;
     let code: AuthorizationCode =
@@ -299,6 +325,9 @@ fn sign_in(
         .set_pkce_verifier(verifier)
         .request(transport)
         .map_err(|_| EXCHANGE_FAILED)?;
+    if matches!(purpose, Permission::Calendar) {
+        calendar::check_permissions(app.microsoft, &token)?;
+    }
     session::Grant::checked(token, issued, renew)
 }
 

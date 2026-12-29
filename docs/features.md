@@ -21,7 +21,8 @@ These are the controls and behaviors present in the preview. [Research candidate
 | Reading | 71. View native HTML text styles. 72. Inspect link destinations. 73. Preview small plain-text files. 74. Detach a message into another window. 75. Read local sentence highlights. |
 | Productivity | 76. Find actions in the command palette. 77. Customize shortcuts. 78. Add a sender-specific signature. 79. Format a message with a plain fallback. 80. Schedule a reviewed send for this session. |
 | Planning and privacy | 81. Create recurring events. 82. Review supported finite series. 83. Track local tasks. 84. Lock a Linux or macOS mailbox with a passphrase. 85. Choose a temporary session instead. |
+| Calendar connections | 86. Review iCalendar and simple vCalendar files. 87. Import compatible CSV or TSV schedules. 88. Fetch Google primary events. 89. Fetch Outlook calendar occurrences. 90. Review changes and remove synced copies by account. |
 
-The [account guide](providers.md) explains Google Desktop JSON import and reconnecting with a remembered public client ID. The [user guide](guide.md) covers the inbox timer, search scope, draft and quotation limits.
+Calendar connections require a [separate registered client and consent](calendar-sync.md). The [account guide](providers.md) explains Google Desktop JSON import and reconnecting with a remembered public client ID. The [user guide](guide.md) covers the inbox timer, search scope, draft and quotation limits.
 
-The reader runs in a capability-free WebAssembly guest. Small text attachments can have inert previews. No original MIME archive, live tracking images, two-way folder synchronization or calendar server is provided. Windows uses DPAPI. Linux and macOS offer a passphrase-protected profile. See [the guide](guide.md) for precise limits.
+The reader runs in a capability-free WebAssembly guest. Small text attachments can have inert previews. No original MIME archive, live tracking images, two-way folder synchronization or remote calendar editing is provided. Windows uses DPAPI. Linux and macOS offer a passphrase-protected profile. See [the guide](guide.md) for precise limits.

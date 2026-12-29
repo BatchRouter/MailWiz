@@ -1,10 +1,10 @@
 # MailWiz preview guide
 
-Open MailWiz normally to use your own mail. Run `mailwiz --demo` for eight invented messages that never ask for credentials. The demo has no network sign-in or sending and does not save to a mailbox. Run `mailwiz --self-check` for a non-interactive check of the reader, calendar and attachment metadata.
+Open MailWiz normally to use your own mail. Run `mailwiz --demo` for eight invented messages and a sample calendar that never ask for credentials. The demo has no network sign-in or sending and does not save to a mailbox. Run `mailwiz --self-check` for a non-interactive check of the reader, calendar and attachment metadata.
 
 ## Start with a file
 
-Use **Open** or Ctrl+O and choose an EML, Apple EMLX, mbox or ICS file. You can also drop one file on the window or pass its path as the first argument. Try a copy first. A mailbox must fit in 4 MiB and contain no more than 256 messages. Export Outlook MSG or PST items to EML before opening them. See [message formats and limits](reader.md).
+Use **Open** or Ctrl+O and choose an EML, Apple EMLX, mbox or [calendar file](calendar-files.md). You can also drop one file on the window or pass its path as the first argument. Try a copy first. A mailbox must fit in 4 MiB and contain no more than 256 messages. Export Outlook MSG or PST items to EML before opening them. See [message formats and limits](reader.md).
 
 MailWiz keeps a readable local representation. It discards the original MIME bytes and remote images. Small plain-text attachment previews may remain with a message. Keep your original emails. A local copy cannot restore them.
 
@@ -80,7 +80,7 @@ The marker survives restarts in a saved profile. Temporary sessions lose it on c
 
 ## Plan your day
 
-Choose **Calendar**, then **New event** or **New task**. Set a repeat interval and a finite number of copies if needed. Use **Open tasks** to find unfinished work across dates. You can also open an ICS file. For a received invitation, choose **Review invitation**. Check the proposed times, places and event titles before confirming. Opening an ICS file uses the same review. Cancel or leave Calendar to discard the proposal. Imported events stay local. No RSVP, alarm or external request is sent. **Export .ics** writes a new, unencrypted calendar file. Choose a private folder and a new filename. Read [calendar support](calendar.md) before importing recurring meetings or cancellation notices.
+Choose **Calendar** and select a date for **New event** or **New task**. On a roomy day cell, hover and choose **+** to start an event directly. Use **Sync** to [review Google or Outlook events](calendar-sync.md) with separate read-only consent. Set a repeat interval and a finite number of copies if needed. Use **Open tasks** to find unfinished work across dates. You can also open an ICS file. For a received invitation, choose **Review invitation**. Check the proposed times, places and event titles before confirming. Opening an ICS file uses the same review. Cancel or leave Calendar to discard the proposal. Imported events stay local. No RSVP, alarm or external request is sent. **Export .ics** writes a new, unencrypted calendar file. Choose a private folder and a new filename. Read [calendar support](calendar.md) before importing recurring meetings or cancellation notices.
 
 ## Appearance and shortcuts
 

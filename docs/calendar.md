@@ -1,10 +1,14 @@
 # MailWiz calendar
 
-Open **Calendar** and select a day. Dots mark days with events or tasks. Use the month arrows or **Today** to get around. With a day focused, the left and right arrow keys move one day, up and down move one week, and Page Up and Page Down move one month. The week starts on Monday.
+Open **Calendar** or press **Ctrl+2**. The month fills the window. Each square shows the date, with times and titles when space allows. Dots or an overflow count mark extra items. Select a date to open the day beside the grid. In a narrow window, the day takes its place. Choose **Month**, the close button or Escape to return. Hover over a date and choose **+** for quick entry when space allows.
+
+Try the layout with `mailwiz --demo --calendar`. The sample month includes meetings and tasks. To bring in your own dates, [open a calendar file](calendar-files.md) or [refresh a Google or Outlook calendar](calendar-sync.md).
+
+Use the month arrows or **Today** to get around. With a day focused, the left and right arrow keys move one day, up and down move one week, and Page Up and Page Down move one month. The week starts on Monday.
 
 ## Plan your day
 
-Choose **New event** and enter a title and optional location. Select **All day** or set start and end times on the same day. Use a 24-hour time such as `09:30`. Choose **New task** to create a checklist item due on the selected date. Select **Save** to keep it locally.
+Choose **New event** and enter a title and optional location. Select **All day** or set start and end times on the same day. Use a 24-hour time such as `09:30`. Select a day and choose **New task** to create a checklist item due on the selected date. Select **Save** to keep it locally. Closing the editor leaves an unfinished draft in this session. **Resume draft** returns to the original day. **Cancel** discards it.
 
 - To repeat an event or task, select **Daily**, **Weekly**, **Monthly** or **Yearly** and enter the total number of occurrences, including the first day. Each date becomes an independent copy. A monthly entry on the 31st skips months with fewer days. A yearly entry on 29 February skips years without a leap day.
 - Select **Open tasks** to see outstanding work across all dates, earliest due first. Check **Completed** to finish a task. Select its due date to find it again and clear the checkbox to reopen it. Completion affects just that copy.
@@ -13,7 +17,7 @@ Choose **New event** and enter a title and optional location. Select **All day**
 
 ## Review an import
 
-Select **Review invitation** on a message or **Import .ics** in Calendar. MailWiz opens a review with the number of new entries, each title, location when present, and the dates and times on this device. Each repetition is listed separately. Check each task’s due date and completion state. Dates include the year. For multi-day all-day events, the review shows the first and last days you will see on the calendar. Duplicate events are left out of the preview and counted separately. In narrow windows the instructions wrap above the controls. Scroll down to check each event.
+Select **Review invitation** on a message or **Import calendar** in Calendar. MailWiz opens a review with the number of new entries, each title, location when present, and the dates and times on this device. Each repetition is listed separately. Check each task’s due date and completion state. Dates include the year. For multi-day all-day events, the review shows the first and last days you will see on the calendar. Duplicate events are left out of the preview and counted separately. In narrow windows the instructions wrap above the controls. Scroll down to check each event.
 
 Check the sender and every proposed event. Titles and locations come from the sender and can contain misleading claims. Treat links or instructions in these fields as plain text. Choose **Add 1 event** or **Add … events** (or **Add … items** for a batch containing tasks) to save the listed events locally. **Cancel** or leave Calendar to discard the entire review. Reviewing leaves the saved profile and calendar exports untouched. Finish or cancel the review before choosing a second file. Your unfinished local event keeps its date and draft fields.
 
@@ -23,7 +27,7 @@ In Swedish, choose **Granska inbjudan** or **Importera .ics**. Check **Granska k
 
 Add a calendar file explicitly. Review each invitation’s source before adding it. MailWiz copies event dates, start and end times, titles, locations and identifiers into the local calendar. Opening a message does not send an RSVP. Imported alarms, organizer and attendee addresses, URLs, attachments, alternate HTML and custom actions are discarded. Text fields display as plain labels. Nothing in an event triggers a network request or opens a file.
 
-An import selects the first new event unless you have an event draft open. Your draft keeps its selected date, and importing new events clears any pending removal confirmation. Reimporting an event with the same UID leaves the original intact. Matching dates, title and location also suppress a duplicate of the same kind with a different identifier. Reimporting a task leaves its local completion state intact. For a changed invitation, verify the sender and details independently before removing the old event. Cancellations and replies cannot delete or update the calendar. No cloud synchronization is configured.
+An import selects the first new event unless you have an event draft open. Your draft keeps its selected date, and importing new events clears any pending removal confirmation. Reimporting an event with the same UID leaves the original intact. Matching dates, title and location also suppress a duplicate of the same kind with a different identifier. Reimporting a task leaves its local completion state intact. For a changed invitation, verify the sender and details independently before removing the old event. Cancellations and replies cannot delete or update the calendar. File imports remain separate from any linked account.
 
 ## Dates and portability
 
@@ -44,7 +48,7 @@ MailWiz expands a limited [iCalendar recurrence rule](https://www.rfc-editor.org
 
 ## Try a sample event
 
-Save this text as `studio.ics` with UTF-8 encoding. Choose **Import .ics** in a demo session, check the dates and location, then select **Cancel**. Check the calendar is unchanged. Import the file again, check the details and choose **Add 1 event**. Check 12 and 13 June 2030. Both days should show **Studio visit**. The 14th should be empty. Import the file again and check that there is still a single event. To keep it, export to a new filename.
+Save this text as `studio.ics` with UTF-8 encoding. Choose **Import calendar** in a demo session, check the dates and location, then select **Cancel**. Check the calendar is unchanged. Import the file again, check the details and choose **Add 1 event**. Check 12 and 13 June 2030. Both days should show **Studio visit**. Studio visit should end before the 14th. Import the file again and check that there is still a single event. To keep it, export to a new filename.
 
 ```text
 BEGIN:VCALENDAR

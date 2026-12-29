@@ -12,6 +12,12 @@ MailWiz 0.2.0 is a developer preview. Test with disposable accounts and copies o
 
 This isolates the MIME and HTML decoder within the application process. MailWiz is not an antivirus scanner or an operating-system virtual machine. Bugs in the runtime, platform font stack, TLS and protocol libraries, native calendar parser, UI, operating system or storage code are still possible. The limits reduce exposure to resource exhaustion. They cannot promise immunity from malicious mail. The app does not verify DKIM, SPF, S/MIME or OpenPGP, authenticate sender names or detect all phishing. Even copying text or following a link in another application may expose information.
 
+## Calendar access
+
+Opening a file or mail invitation cannot initiate calendar sign-in. Calendar refresh uses an independent browser authorization for the selected provider. The worker checks the signed-in address, limits responses and follows only provider calendar pagination. It requests read access, drops the grant after fetching and sends no event updates. A fresh snapshot replaces only that provider identity’s saved copies after review, including items that have disappeared from the requested period. A file UID cannot claim ownership of a synced item. An older client can lose this distinction. Keep backups before changing versions.
+
+Calendar files, spreadsheets and provider output are untrusted. Calendar exports can include synced events, locations and tasks in plain text. Removing a mail account does not remove copies imported through the separate Calendar connection. Use **Calendar → Sync** to remove those copies. See [calendar limits and permissions](docs/calendar-sync.md).
+
 ## Reply and file review
 
 An explicit Reply-To can redirect a reply. The guest supplies separate parsed addresses and display text. A single supported address is checked again by the host. Ambiguous or malformed reply targets require manual entry. Check the recipient even when a draft is prefilled. Cc and Bcc are never copied into a reply.

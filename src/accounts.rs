@@ -81,6 +81,101 @@ fn field(ui: &mut egui::Ui, name: &str, value: &mut String, password: bool) -> b
     response.labelled_by(title.id).changed()
 }
 
+// Keep each preset a real selectable control, including its accessible name.
+// Use a second row before compact windows can clip a service or its focus ring.
+fn providers(ui: &mut egui::Ui, sv: bool, selected: usize) -> Option<usize> {
+    let p = wiz_ui::palette(ui.ctx());
+    let names = [
+        (GOOGLE, "Gmail"),
+        (MICROSOFT, "Outlook"),
+        (ICLOUD, "iCloud"),
+        (YAHOO, "Yahoo"),
+        (FASTMAIL, "Fastmail"),
+        (CUSTOM, t(sv, "Custom", "Eget")),
+    ];
+    let gap = 6.;
+    let columns = if ui.available_width() >= 500. {
+        6
+    } else if ui.available_width() >= 260. {
+        3
+    } else {
+        2
+    };
+    let width = ((ui.available_width() + gap) / columns as f32 - gap).floor();
+    let mut choice = None;
+    for row in names.chunks(columns) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &(id, name) in row {
+                let active = selected == id;
+                let label = wiz_ui::fonts::weight(ui.ctx(), name, if active { 680. } else { 520. })
+                    .size(13.)
+                    .color(if active { p.accent } else { p.text });
+                let button = egui::Button::new(label)
+                    .selected(active)
+                    .frame(true)
+                    .fill(if active {
+                        p.accent.gamma_multiply(0.13)
+                    } else {
+                        p.panel
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        if active { p.accent } else { p.line },
+                    ))
+                    .min_size(egui::vec2(width, wiz_ui::CONTROL_HEIGHT));
+                let response = ui.add(button);
+                if response.clicked() && !active {
+                    choice = Some(id);
+                }
+            }
+        });
+    }
+    choice
+}
+
+fn form_header(ui: &mut egui::Ui, sv: bool, reconnect: bool, demo: bool, compact: bool) {
+    let p = wiz_ui::palette(ui.ctx());
+    let title = if reconnect {
+        t(sv, "Reconnect", "Anslut igen")
+    } else {
+        t(sv, "Add an account", "Lägg till ett konto")
+    };
+    ui.horizontal(|ui| {
+        let side = if compact { 28. } else { 40. };
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect, 9., p.accent.gamma_multiply(0.14));
+        wiz_ui::icons::paint(
+            ui.painter(),
+            rect.shrink(side * 0.21),
+            Icon::Lock,
+            p.accent,
+            p.accent,
+        );
+        ui.label(
+            wiz_ui::fonts::weight(ui.ctx(), title, 700.).size(if compact { 18. } else { 23. }),
+        );
+        if demo {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(if ui.available_width() < 195. {
+                        t(sv, "Demo", "Demo")
+                    } else {
+                        t(
+                            sv,
+                            "Demo · Sample details only",
+                            "Demo · Endast exempeluppgifter",
+                        )
+                    })
+                    .size(12.)
+                    .color(p.muted),
+                );
+            });
+        }
+    });
+}
+
 impl Login {
     fn choose(&mut self, provider: usize) {
         *self = Self {
@@ -273,51 +368,70 @@ impl Login {
     fn address_and_provider(&mut self, ui: &mut egui::Ui, sv: bool) -> bool {
         let tr = |en, sw| t(sv, en, sw);
         let previous = suggested_provider(&self.account.email);
-        let mut changed = field(
-            ui,
-            tr("Email address", "E-postadress"),
-            &mut self.account.email,
-            false,
-        );
+        let colors = wiz_ui::palette(ui.ctx());
+        let label = tr("Email address", "E-postadress");
+        let mut edit = |ui: &mut egui::Ui, title: egui::Id| {
+            ui.add(
+                wiz_ui::text_edit(ui, &mut self.account.email)
+                    .hint_text(tr("you@example.com", "du@exempel.se"))
+                    .desired_width(f32::INFINITY)
+                    .char_limit(512),
+            )
+            .labelled_by(title)
+            .changed()
+        };
+        let guessed = self.provider != 0 && previous == self.provider;
+        let mut changed = if ui.available_width() >= 410. && ui.spacing().item_spacing.y <= 4. {
+            ui.horizontal(|ui| {
+                let title = ui.label(label);
+                if guessed {
+                    wiz_ui::icons::show(ui, Icon::Check, 14., colors.accent).on_hover_text(tr(
+                        "Suggested from your address",
+                        "Förslag utifrån din adress",
+                    ));
+                }
+                edit(ui, title.id)
+            })
+            .inner
+        } else {
+            let title = ui
+                .horizontal(|ui| {
+                    let name = ui.label(label);
+                    if guessed && ui.available_width() > 176. {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(tr(
+                                    "Suggested from your address",
+                                    "Förslag utifrån din adress",
+                                ))
+                                .color(colors.muted)
+                                .size(12.),
+                            );
+                            wiz_ui::icons::show(ui, Icon::Check, 14., colors.accent);
+                        });
+                    }
+                    name
+                })
+                .inner;
+            edit(ui, title.id)
+        };
         if changed {
             self.address_changed(previous);
         }
         if self.provider == 0 {
-            ui.small(tr(
-                "Choose your mail service. For another IMAP server, choose Custom.",
-                "Välj din e-posttjänst. För en annan IMAP-server väljer du Eget.",
-            ));
-        } else if suggested_provider(&self.account.email) == self.provider {
-            ui.small(tr(
-                "Suggested from your address.",
-                "Förslag utifrån din adress.",
-            ));
+            ui.label(
+                egui::RichText::new(tr(
+                    "Choose a provider or use Custom for another IMAP server.",
+                    "Välj en e-posttjänst eller Eget för en annan IMAP-server.",
+                ))
+                .color(colors.muted)
+                .size(13.),
+            );
         }
-        ui.horizontal_wrapped(|ui| {
-            let colors = wiz_ui::palette(ui.ctx());
-            for (id, name) in [
-                (GOOGLE, "Gmail"),
-                (MICROSOFT, "Outlook"),
-                (ICLOUD, "iCloud"),
-                (YAHOO, "Yahoo"),
-                (FASTMAIL, "Fastmail"),
-                (CUSTOM, tr("Custom", "Eget")),
-            ] {
-                let selected = self.provider == id;
-                let button = egui::Button::new(name)
-                    .selected(selected)
-                    .frame(true)
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        if selected { colors.accent } else { colors.line },
-                    ))
-                    .min_size(egui::vec2(94., 32.));
-                if ui.add(button).clicked() && !selected {
-                    self.choose(id);
-                    changed = true;
-                }
-            }
-        });
+        if let Some(id) = providers(ui, sv, self.provider) {
+            self.choose(id);
+            changed = true;
+        }
         changed
     }
 
@@ -339,15 +453,15 @@ impl Login {
             return;
         }
 
-        ui.label(if microsoft {
+        ui.small(if microsoft {
             tr(
-                "Microsoft sign-in requires a desktop app ID. Import a manifest or paste the ID.",
-                "Microsoft-inloggning kräver ett app-ID. Importera ett manifest eller klistra in ID:t.",
+                "Import a desktop app registration or paste its client ID.",
+                "Importera en registrering för en skrivbordsapp eller ange dess klient-ID.",
             )
         } else {
             tr(
-                "Import your Google Desktop app file to set up browser sign-in.",
-                "Importera registreringen för Googles skrivbordsapp för att logga in i webbläsaren.",
+                "Use your Google Desktop registration to sign in through the browser.",
+                "Använd din Google Desktop-registrering för webbinloggning.",
             )
         });
         ui.horizontal_wrapped(|ui| {
@@ -356,7 +470,12 @@ impl Login {
             } else {
                 tr("Import Google Desktop JSON", "Importera Google Desktop-JSON")
             };
-            if ui.add_enabled(!demo, Button::secondary(Icon::Folder, import)).clicked() && !demo {
+            let picker=if self.registration_ready() {
+                Button::secondary(Icon::Folder, import)
+            } else {
+                Button::primary(Icon::Folder, import)
+            };
+            if ui.add_enabled(!demo, picker).clicked() && !demo {
                 self.clear_credentials();
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("JSON", &["json"])
@@ -460,12 +579,23 @@ impl Login {
     }
 
     fn client_id_field(&mut self, ui: &mut egui::Ui, sv: bool, notice: &mut String) {
-        if field(
-            ui,
-            t(sv, "Application (client) ID", "Program-ID (klient-ID)"),
-            &mut self.client_id,
-            false,
-        ) {
+        let label = t(sv, "Application (client) ID", "Program-ID (klient-ID)");
+        let changed = if ui.available_width() >= 420. && ui.spacing().item_spacing.y <= 4. {
+            ui.horizontal(|ui| {
+                let title = ui.label(label);
+                ui.add(
+                    wiz_ui::text_edit(ui, &mut self.client_id)
+                        .desired_width(f32::INFINITY)
+                        .char_limit(512),
+                )
+                .labelled_by(title.id)
+                .changed()
+            })
+            .inner
+        } else {
+            field(ui, label, &mut self.client_id, false)
+        };
+        if changed {
             self.clear_credentials();
             notice.clear();
         }
@@ -497,22 +627,28 @@ impl Login {
                     {
                         self.clear_credentials();
                         self.browser = browser;
+                        notice.clear();
                     }
                 }
             });
         }
         if self.provider == CUSTOM {
-            if field(
-                ui,
-                tr(
-                    "Username (defaults to your email)",
-                    "Användarnamn (annars e-postadressen)",
-                ),
-                &mut self.account.username,
-                false,
-            ) {
-                self.clear_credentials();
-            }
+            ui.columns(2, |cols| {
+                if field(
+                    &mut cols[0],
+                    tr("Username or email", "Användarnamn eller e-post"),
+                    &mut self.account.username,
+                    false,
+                ) {
+                    self.clear_credentials();
+                }
+                field(
+                    &mut cols[1],
+                    tr("App password", "Applösenord"),
+                    &mut self.secret,
+                    true,
+                );
+            });
             let mut changed = false;
             ui.columns(2, |cols| {
                 changed |= field(
@@ -563,15 +699,15 @@ impl Login {
                 )
             } else {
                 tr(
-                    "Choose the same address in your browser. Closing MailWiz signs you out.",
+                    "Use the same address in your browser. Closing MailWiz signs you out.",
                     "Välj samma adress i webbläsaren. Du loggas ut när MailWiz stängs.",
                 )
             });
         } else {
             if self.provider == GOOGLE {
                 ui.label(tr(
-                    "Turn on 2-Step Verification, then paste the 16-character app password from Google.",
-                    "Aktivera tvåstegsverifiering och klistra in ditt applösenord på 16 tecken från Google.",
+                    "Enable 2-Step Verification, then use Google’s 16-character app password.",
+                    "Aktivera tvåstegsverifiering och använd Googles applösenord på 16 tecken.",
                 ));
                 ui.horizontal_wrapped(|ui| {
                     ui.hyperlink_to(
@@ -584,12 +720,14 @@ impl Login {
                     );
                 });
             }
-            field(
-                ui,
-                tr("App password", "Applösenord"),
-                &mut self.secret,
-                true,
-            );
+            if self.provider != CUSTOM {
+                field(
+                    ui,
+                    tr("App password", "Applösenord"),
+                    &mut self.secret,
+                    true,
+                );
+            }
             let help = match self.provider {
                 ICLOUD => Some("https://support.apple.com/102654"),
                 YAHOO => Some("https://help.yahoo.com/kb/SLN15241.html"),
@@ -604,20 +742,28 @@ impl Login {
                     url,
                 );
             }
-            ui.small(tr("Use an app password from your provider. MailWiz keeps it in memory for this session.","Använd ett applösenord från din leverantör. MailWiz behåller det i minnet under sessionen."));
+            ui.small(tr(
+                "Use a provider app password. It stays in memory during this session.",
+                "Använd leverantörens applösenord. Det hålls i minnet under sessionen.",
+            ));
         }
-        if self.provider != CUSTOM {
-            let a = preset(self.provider, self.account.email.trim(), self.browser);
-            ui.collapsing(tr("Server details", "Serveruppgifter"), |ui| {
-                ui.small(format!("{} · 993 TLS", a.imap_host));
-                let security = if a.smtp_port == 587 {
-                    "STARTTLS"
-                } else {
-                    "TLS"
-                };
-                ui.small(format!("{} · {} {security}", a.smtp_host, a.smtp_port));
-            });
+    }
+
+    fn server_details(&self, ui: &mut egui::Ui, sv: bool) {
+        if self.provider == CUSTOM {
+            return;
         }
+        let tr = |en, sw| t(sv, en, sw);
+        let a = preset(self.provider, self.account.email.trim(), self.browser);
+        ui.collapsing(tr("Server details", "Serveruppgifter"), |ui| {
+            ui.small(format!("{} · 993 TLS", a.imap_host));
+            let security = if a.smtp_port == 587 {
+                "STARTTLS"
+            } else {
+                "TLS"
+            };
+            ui.small(format!("{} · {} {security}", a.smtp_host, a.smtp_port));
+        });
     }
 }
 
@@ -874,49 +1020,70 @@ impl Desk {
         let sv = self.p.appearance.sv;
         let tr = |en, sw| t(sv, en, sw);
         egui::CentralPanel::default().show_inside(root, |ui| {
+            let compact = ui.available_height() < 508. || self.p.appearance.compact;
+            let height = ui.available_height();
             egui::ScrollArea::vertical()
                 .id_salt("mailwiz accounts")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let width = ui.available_width().min(650.);
-                    ui.add_space(16.);
+                    let width = (ui.available_width() - 1.).min(574.);
+                    // Keep the address and the presets stationary as more fields appear.
+                    let first = self.p.accounts.is_empty();
+                    let p = wiz_ui::palette(ui.ctx());
+                    let top = if compact {
+                        0.
+                    } else if first {
+                        ((height - 510.) * 0.35).clamp(10., 82.)
+                    } else {
+                        12.
+                    };
+                    ui.add_space(top);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.;
                         ui.add_space(((ui.available_width() - width) / 2.).max(0.));
                         ui.vertical(|ui| {
                             ui.set_width(width);
-                            ui.spacing_mut().item_spacing.y = 9.;
-                            ui.label(
-                                wiz_ui::fonts::weight(ui.ctx(), tr("Accounts", "Konton"), 680.)
-                                    .size(23.),
-                            );
-                            if self.demo {
-                                ui.label(tr(
-                                    "Demo mode · Explore setup with sample details only.",
-                                    "Demoläge · Prova inställningarna med exempeluppgifter.",
-                                ));
+                            ui.spacing_mut().item_spacing =
+                                egui::vec2(8., if compact { 3. } else { 8. });
+                            if !first {
+                                ui.label(
+                                    wiz_ui::fonts::weight(ui.ctx(), tr("Accounts", "Konton"), 680.)
+                                        .size(21.),
+                                );
                             }
                             ui.add_enabled_ui(self.job.is_none(), |ui| {
                                 self.saved_accounts(ui, sv);
-                                settings_card(
-                                    ui,
-                                    if self
-                                        .p
-                                        .accounts
-                                        .iter()
-                                        .any(|a| a.email == self.login.account.email.trim())
-                                    {
-                                        tr("Reconnect", "Anslut igen")
-                                    } else {
-                                        tr("Add an account", "Lägg till ett konto")
-                                    },
-                                    None,
-                                    |ui| {
+                            });
+                            let reconnect = self
+                                .p
+                                .accounts
+                                .iter()
+                                .any(|a| a.email == self.login.account.email.trim());
+                            let line = if wiz_ui::theme::settings_borders(ui.ctx()) {
+                                egui::Stroke::new(1.0_f32, p.line)
+                            } else {
+                                egui::Stroke::NONE
+                            };
+                            egui::Frame::new()
+                                .fill(p.panel)
+                                .stroke(line)
+                                .corner_radius(wiz_ui::metrics::PANEL_CORNER)
+                                .inner_margin(egui::Margin::same(if compact { 10 } else { 20 }))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    form_header(ui, sv, reconnect, self.demo, compact);
+                                    if !compact {
+                                        ui.add_space(4.);
+                                    }
+                                    ui.add_enabled_ui(self.job.is_none(), |ui| {
                                         if self.login.address_and_provider(ui, sv) {
                                             self.confirm = Confirm::None;
                                             self.notice.clear();
                                         }
                                         if self.login.provider != 0 {
-                                            ui.add_space(6.);
+                                            if !compact {
+                                                ui.separator();
+                                            }
                                             let saved = self
                                                 .p
                                                 .client_ids
@@ -928,7 +1095,6 @@ impl Desk {
                                                 saved,
                                                 &mut self.notice,
                                             );
-                                            ui.add_space(5.);
                                             let ready = !self.login.browser_login()
                                                 || self.login.registration_ready();
                                             ui.horizontal_wrapped(|ui| {
@@ -944,21 +1110,35 @@ impl Desk {
                                                 {
                                                     self.connect_mailbox(ui.ctx());
                                                 }
-                                                if self.p.accounts.is_empty()
-                                                    && ui
-                                                        .add(Button::quiet(
-                                                            Icon::Close,
-                                                            tr("Clear form", "Rensa formulär"),
-                                                        ))
-                                                        .clicked()
+                                                if ui
+                                                    .add(Button::quiet(
+                                                        Icon::Close,
+                                                        tr("Clear form", "Rensa formulär"),
+                                                    ))
+                                                    .clicked()
                                                 {
                                                     self.login = Login::default();
+                                                    self.confirm = Confirm::None;
                                                     self.notice.clear();
                                                 }
                                             });
+                                            self.login.server_details(ui, sv);
                                         }
-                                    },
-                                );
+                                    });
+                                    if let Some(job) = &self.job {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spinner();
+                                            ui.label(&job.name);
+                                        });
+                                    } else if !self.notice.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new(&self.notice)
+                                                .size(13.)
+                                                .color(p.text),
+                                        );
+                                    }
+                                });
+                            ui.add_enabled_ui(self.job.is_none(), |ui| {
                                 self.inbox_schedule(ui, sv);
                             });
                         });
@@ -1600,6 +1780,61 @@ mod tests {
                     "Desktop client secret, if issued",
                     "Klienthemlighet om en sådan finns"
                 )));
+                assert!(desk.job.is_none() && desk.notice.is_empty() && !desk.login.renew);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_sign_in_keeps_every_provider_and_its_action_in_the_viewport() {
+        for sv in [false, true] {
+            for (provider, browser) in [
+                (0, false),
+                (GOOGLE, false),
+                (GOOGLE, true),
+                (MICROSOFT, true),
+                (ICLOUD, false),
+                (YAHOO, false),
+                (FASTMAIL, false),
+                (CUSTOM, false),
+            ] {
+                let ctx = egui::Context::default();
+                wiz_ui::configure_product_local(&ctx, wiz_ui::Product::ShellWiz);
+                let mut desk = Desk::new(&ctx, true, View::Accounts);
+                desk.p.appearance.sv = sv;
+                if provider != 0 {
+                    desk.login = setup(provider);
+                    desk.login.browser = browser;
+                    desk.login.secret = Secret::default();
+                }
+                let action = desk.login.action(sv);
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(610., 350.));
+                let frame = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        ..Default::default()
+                    },
+                    |ui| desk.accounts(ui),
+                );
+                let mut primary = false;
+                for s in &frame.shapes {
+                    if let egui::Shape::Text(txt) = &s.shape {
+                        let name = txt.galley.text();
+                        if name.trim().is_empty() {
+                            continue;
+                        }
+                        let bounds = txt.visual_bounding_rect();
+                        assert!(
+                            bounds.left() >= -1. && bounds.right() <= 611.,
+                            "{provider} {sv} {name} {bounds:?}"
+                        );
+                        if name == action {
+                            assert!(bounds.bottom() < 346., "{provider} {sv} {name} {bounds:?}");
+                            primary = true;
+                        }
+                    }
+                }
+                assert_eq!(primary, provider != 0);
                 assert!(desk.job.is_none() && desk.notice.is_empty() && !desk.login.renew);
             }
         }

@@ -228,6 +228,7 @@ impl Pending {
             return Err(Failure::Invalid);
         }
         let event = Event {
+            origin: None,
             start,
             end: self.end,
             uid: self.uid.filter(|s| !s.is_empty()).unwrap_or_else(new_uid),

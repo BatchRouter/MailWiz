@@ -1,5 +1,7 @@
 # Sign in to Gmail and Outlook
 
+For calendar access, use [Calendar sync](calendar-sync.md) and its separate permissions. Mail access alone cannot refresh events.
+
 Open **Accounts** and enter the full email address first. MailWiz suggests Gmail, Outlook, iCloud, Yahoo or Fastmail for recognized domains using a local list. The six provider choices remain available. Override a suggestion for a custom domain or choose **Custom** for another IMAP server. Changing provider keeps the address and clears credentials and server overrides.
 
 Typing an address and importing a file both run locally. MailWiz contacts the mail service when you explicitly choose **Connect account** or **Continue with Google/Microsoft**. Setup and help links open their own sites when clicked. In demo mode you can explore setup with sample data. The file picker and connections are disabled. Start MailWiz normally to connect or import credentials.

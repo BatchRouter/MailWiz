@@ -22,6 +22,7 @@ pub enum Change {
     Sent(Draft),
     BeforeSmtp(Draft, String),
     Invite(String),
+    Calendar(Box<mailwiz_agenda::linked::Snapshot>),
     Exported,
 }
 pub struct Job {
@@ -89,13 +90,12 @@ fn file(path: &Path) -> Result<Vec<u8>, String> {
 }
 pub fn open(path: &Path) -> Output {
     let bytes = file(path)?;
-    if path
-        .extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("ics"))
+    if let Some(ext) = path.extension().and_then(|e| e.to_str())
+        && crate::calendar_sync::FORMATS
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
     {
-        return String::from_utf8(bytes)
-            .map(Change::Invite)
-            .map_err(|_| "Use a UTF-8 calendar".to_owned());
+        return crate::calendar_files::decode(ext, &bytes).map(Change::Invite);
     }
     let letters = sandbox::parse(&bytes).map_err(|e| format!("Could not read this mail. {e}"))?;
     Ok(Change::Mail(

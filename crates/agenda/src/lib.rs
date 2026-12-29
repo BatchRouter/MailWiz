@@ -1,5 +1,6 @@
 //! Offline events and a deliberately passive iCalendar reader.
 mod ics;
+pub mod linked;
 mod series;
 mod view;
 
@@ -31,6 +32,8 @@ struct Review {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Event {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<linked::Source>,
     uid: String,
     title: String,
     place: String,
@@ -246,6 +249,7 @@ impl Agenda {
             (start, Some(end))
         };
         let event = Event {
+            origin: None,
             uid: new_uid(),
             title,
             place,
@@ -283,6 +287,7 @@ impl Agenda {
         self.events.extend(additions);
         self.sort();
         self.state = view::State::for_day(day);
+        self.state.open_day(day);
         Ok(())
     }
 }

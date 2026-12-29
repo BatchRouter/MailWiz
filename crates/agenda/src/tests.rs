@@ -304,6 +304,7 @@ fn review_validates_entire_batch_against_existing_capacity() {
     let mut agenda = Agenda::default();
     for index in 0..MAX_EVENTS - 1 {
         agenda.events.push(Event {
+            origin: None,
             uid: format!("e-{index}"),
             completed: None,
             title: format!("Event {index}"),

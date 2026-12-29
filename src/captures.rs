@@ -27,6 +27,12 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
         "attachment",
         "search",
         "sv-inbox",
+        "compact-calendar",
+        "sv-calendar",
+        "calendar-sync",
+        "compact-accounts",
+        "compact-outlook",
+        "calendar-day",
         "palette",
     ];
     if scene >= names.len() {
@@ -109,6 +115,37 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
             }
             18 => {
                 app.p.appearance.sv = false;
+
+                app.go(View::Calendar);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(610., 440.)));
+            }
+            19 => {
+                app.p.appearance.sv = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1400., 830.)));
+            }
+            20 => {
+                app.p.appearance.sv = false;
+                app.calendar_dialog = Some(Default::default());
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(685., 515.)));
+            }
+            21 => {
+                app.go(View::Accounts);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(610., 440.)));
+            }
+            22 => {
+                app.login.account.email = "sample@example.invalid".into();
+                app.login.provider = accounts::MICROSOFT;
+                app.login.browser = true;
+            }
+            23 => {
+                app.go(View::Calendar);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1230., 770.)));
+                let day = chrono::Local::now().format("%Y%m%d");
+                app.p.agenda.import(&format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:{day}T173000\nDTEND:{day}T183000\nSUMMARY:Pick up prints\nLOCATION:Studio North\nEND:VEVENT\nEND:VCALENDAR")).expect("Synthetic day view");
+            }
+            24 => {
+                app.go(View::Inbox);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1230., 770.)));
                 app.demo_commands(ctx);
             }
             _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),

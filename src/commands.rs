@@ -608,6 +608,7 @@ impl Desk {
         self.confirm != Confirm::None
             || self.pending_send.is_some()
             || self.people.editing()
+            || self.calendar_dialog.is_some()
             || self.p.agenda.reviewing()
             || self.p.organize.is_open()
             || self.view == View::Accounts && self.login.in_progress()

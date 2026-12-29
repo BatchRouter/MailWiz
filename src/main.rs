@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod accounts;
 mod appearance;
+mod calendar_files;
+mod calendar_sync;
 #[cfg(debug_assertions)]
 mod captures;
 mod commands;
@@ -104,6 +106,7 @@ struct Desk {
     folder: Folder,
     account: Option<String>,
     login: Login,
+    calendar_dialog: Option<calendar_sync::Dialog>,
     reading: reading_tools::Reading,
     people: people::People,
     sessions: HashMap<String, Session>,
@@ -178,6 +181,7 @@ impl Desk {
             folder: Folder::Inbox,
             account: None,
             login: Login::default(),
+            calendar_dialog: None,
             reading: Default::default(),
             people: Default::default(),
             sessions: Default::default(),
@@ -228,6 +232,7 @@ impl Desk {
         }
         if v != View::Calendar {
             self.p.agenda.cancel_review();
+            self.calendar_dialog = None;
         }
         self.view = v;
         self.confirm = Confirm::None;
@@ -359,7 +364,7 @@ impl Desk {
     }
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.cancel_send();
-        if self.p.agenda.reviewing() {
+        if self.p.agenda.reviewing() || self.calendar_dialog.is_some() {
             self.notice = t(
                 self.p.appearance.sv,
                 "Finish or cancel the calendar review first.",
@@ -378,7 +383,10 @@ impl Desk {
         self.cancel_send();
         if self.job.is_none()
             && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Mail & calendar", &["eml", "emlx", "mbox", "ics"])
+                .add_filter(
+                    "Mail & calendar",
+                    &[&["eml", "emlx", "mbox"][..], calendar_sync::FORMATS].concat(),
+                )
                 .pick_file()
         {
             self.open(ctx, path)
@@ -505,17 +513,21 @@ impl Desk {
                 }
             }
             Ok(Change::Invite(data)) => self.import(&data),
+            Ok(Change::Calendar(snapshot)) => self.review_calendar(*snapshot),
             Ok(Change::Exported) => self.notice = "Calendar exported.".into(),
         }
     }
     fn shortcut(&mut self, ui: &mut egui::Ui) {
-        if self.command_input(ui.ctx()) {
+        if self.calendar_dialog.is_some() || self.command_input(ui.ctx()) {
             return;
         }
         if !egui::Popup::is_any_open(ui.ctx())
             && ui.input(|i| i.key_pressed(Key::Escape))
             && !(self.view == View::Appearance && ui.ctx().egui_wants_keyboard_input())
         {
+            if self.view == View::Calendar && self.p.agenda.escape() {
+                return;
+            }
             if self.view == View::People && self.people.escape() {
                 return;
             }
@@ -601,6 +613,7 @@ impl eframe::App for Desk {
                 });
             }
         }
+        self.calendar_overlay(&ctx);
         self.command_overlay(&ctx);
         self.organize_window(&ctx);
         self.reading_windows(&ctx);

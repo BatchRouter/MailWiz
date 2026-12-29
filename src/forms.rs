@@ -388,46 +388,64 @@ impl Desk {
         let sv = self.p.appearance.sv;
         let p = palette(root.ctx());
         CentralPanel::default()
-            .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(18)))
+            .frame(Frame::new().fill(p.bg).inner_margin(Margin::same(12)))
             .show_inside(root, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(
-                            self.job.is_none() && !self.p.agenda.reviewing(),
-                            Button::secondary(Icon::Open, t(sv, "Import .ics", "Importera .ics")),
-                        )
-                        .clicked()
-                        && let Some(path) = rfd::FileDialog::new()
-                            .add_filter("iCalendar", &["ics"])
-                            .pick_file()
-                    {
-                        self.open(ui.ctx(), path)
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.p.agenda.is_empty()
-                                && self.job.is_none()
-                                && !self.p.agenda.reviewing(),
-                            Button::quiet(Icon::Extract, t(sv, "Export .ics", "Exportera .ics")),
-                        )
-                        .clicked()
-                        && let Some(path) = rfd::FileDialog::new()
-                            .add_filter("iCalendar", &["ics"])
-                            .set_file_name("MailWiz.ics")
-                            .save_file()
-                    {
-                        let data = self.p.agenda.export();
-                        self.job = Some(Job::start(ui.ctx(), "Exporting…", move || {
-                            jobs::calendar_export(&path, data)
-                        }))
-                    }
-                    ui.label(t(sv, "Local calendar", "Lokal kalender"));
-                });
-                ui.add_space(8.);
                 let count = self.p.agenda.len();
                 let reviewing = self.p.agenda.reviewing();
-                if self.p.agenda.show(ui, sv) {
+                let ready = self.job.is_none();
+                let (mut import, mut export, mut sync) = (false, false, false);
+                if self.p.agenda.show_with_files(ui, sv, |ui| {
+                    import = ui
+                        .add_enabled(
+                            ready,
+                            Button::icon(
+                                Icon::Open,
+                                t(sv, "Import calendar", "Importera kalender"),
+                            ),
+                        )
+                        .clicked();
+                    export = ui
+                        .add_enabled(
+                            ready && count > 0,
+                            Button::icon(Icon::Extract, t(sv, "Export .ics", "Exportera .ics")),
+                        )
+                        .clicked();
+                    let action = Button::secondary(Icon::Refresh, t(sv, "Sync", "Synka"));
+                    sync = ui
+                        .add_enabled(
+                            ready,
+                            if ui.max_rect().width() < 950. {
+                                action.icon_only()
+                            } else {
+                                action
+                            },
+                        )
+                        .clicked();
+                }) {
                     self.dirty();
+                }
+                if import
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter(t(sv, "Calendar", "Kalender"), crate::calendar_sync::FORMATS)
+                        .pick_file()
+                {
+                    self.open(ui.ctx(), path)
+                }
+                if export
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("iCalendar", &["ics"])
+                        .set_file_name("MailWiz.ics")
+                        .save_file()
+                {
+                    let data = self.p.agenda.export();
+                    self.job = Some(Job::start(
+                        ui.ctx(),
+                        t(sv, "Exporting…", "Exporterar…"),
+                        move || jobs::calendar_export(&path, data),
+                    ))
+                }
+                if sync {
+                    self.calendar_dialog = Some(Default::default());
                 }
                 if reviewing && !self.p.agenda.reviewing() {
                     self.notice = if self.p.agenda.len() > count {
