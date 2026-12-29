@@ -16,7 +16,7 @@ For password accounts, supply a provider-issued app password if available. The I
 
 A refresh examines the latest 25 entries of INBOX, newest first. MailWiz opens the mailbox read-only with EXAMINE and requests message size and UID together. The subsequent UID FETCH uses BODY.PEEK to preserve unread state, even when another device deletes a message during refresh. MailWiz skips vanished messages, empty messages, messages over 4 MiB and messages that would exceed the 16 MiB batch limit. A later refresh repeats this window. This preview supports inbox snapshots only. Mailbox history, other folders, server flag edits and background push remain future work. [RFC 9051, EXAMINE](https://www.rfc-editor.org/rfc/rfc9051.html#section-6.3.3) · [FETCH](https://www.rfc-editor.org/rfc/rfc9051.html#section-6.4.5)
 
-The adapter separates protocol responses from literal message bytes. It accepts a body only when the UID and byte count match the request. Metadata is limited to 16 KiB per line and 512 KiB per session. A malformed or incompatible server response ends the operation. Message bytes remain untrusted through handoff to the reader. TLS protects transport to the configured server. Sender identity, attachments and message content need independent checks.
+The adapter separates protocol responses from literal message bytes. It accepts a body only when the byte count matches the request and exactly one matching UID appears across the fields before and after the literal. Metadata is limited to 16 KiB per line and 512 KiB per session. A malformed or incompatible server response ends the operation. Message bytes remain untrusted through handoff to the reader. TLS protects transport to the configured server. Sender identity, attachments and message content need independent checks.
 
 ## Send a message
 
@@ -26,8 +26,10 @@ Lettre includes Bcc addresses in the delivery envelope and removes the Bcc heade
 
 ## Integration and verification
 
-Run the blocking API off the UI thread. Use one immutable account snapshot for a request, bind credentials to that snapshot and discard stale results after switching accounts. An IMAP or SMTP operation uses a 20-second socket timeout. IMAP additionally checks elapsed time between protocol lines. DNS resolution and a peer that trickles data can extend total operation time.
+Run the blocking API off the UI thread. Use one immutable account snapshot for a request, bind credentials to that snapshot and discard stale results after switching accounts. Both protocols use a 20-second socket timeout. IMAP also caps socket reads and writes at the time remaining in a two-minute budget starting with the TLS handshake. This includes partial records and message literals. DNS resolution, TCP setup and operating system certificate checks can extend total wall time. SMTP has a per-operation timeout, so slow responses can extend a submission.
 
+- Call `Account::validate()` before sign-in. Delivery checks both hostnames, ports and the sender again before using a credential. Browser sign-in requires a complete Gmail or Microsoft preset, including the default username.
+- Use `validate_message(from, to, cc, bcc, subject, body)` before starting submission. It builds the same envelope and MIME message locally as submission. Sender and recipient fields reject invisible direction overrides and zero-width formatting characters.
 - `fetch_with_stats(&account, secret)` returns unparsed message bytes and the number skipped. `fetch` returns the message list alone.
 - `send_many(&account, secret, to, cc, bcc, subject, body)` submits one message. `send` takes one recipient. Both require an explicit user action.
 - The serializable account configuration holds only connection and identity fields. Supply the secret separately and clear the caller’s temporary copy after use. The IMAP authentication buffers use zeroizing wrappers. Library and operating system buffers may hold temporary copies. Errors omit remote response text and credentials.
@@ -39,4 +41,4 @@ cargo test --locked --manifest-path crates/delivery/Cargo.toml
 cargo clippy --locked --manifest-path crates/delivery/Cargo.toml --all-targets -- -D warnings
 ```
 
-The 13 synthetic tests cover IMAP control and literal limits, mailbox changes, authentication choices, redacted errors, unsafe endpoint fields, single and multi-recipient validation, and Bcc removal from wire headers. Provider acceptance, certificate-chain interoperability, sent-folder behavior and delivery require separate tests with an authorized disposable account.
+The synthetic tests cover IMAP control and literal limits, socket deadlines, conflicting UIDs, mailbox changes, authentication choices, redacted errors, provider endpoint restrictions, recipient validation and Bcc removal from wire headers. Provider acceptance, certificate-chain interoperability, sent-folder behavior and delivery require separate tests with an authorized disposable account.

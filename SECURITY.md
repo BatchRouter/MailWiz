@@ -1,6 +1,6 @@
 # MailWiz security and privacy
 
-MailWiz 0.1.0 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
+MailWiz 0.1.1 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
 
 ## Opening mail
 
@@ -11,6 +11,12 @@ MailWiz 0.1.0 is a developer preview. Test with disposable accounts and copies o
 5. The modules in the repository are built from the accompanying source. The build checksum detects mismatched artifacts. The independently rebuilt decoder also runs the test corpus in CI. A hash in the same repository cannot establish the trustworthiness of a compromised build.
 
 This isolates the MIME and HTML decoder within the application process. MailWiz is not an antivirus scanner or an operating-system virtual machine. Bugs in the runtime, platform font stack, TLS and protocol libraries, native calendar parser, UI, operating system or storage code are still possible. The limits reduce exposure to resource exhaustion. They cannot promise immunity from malicious mail. The app does not verify DKIM, SPF, S/MIME or OpenPGP, authenticate sender names or detect all phishing. Even copying text or following a link in another application may expose information.
+
+## Submission recovery
+
+The desktop validates addresses and constructs the message locally before review. SMTP runs only after a separate confirmation. A durable Windows profile is saved with a pending marker before the worker starts. Losing the response, closing unexpectedly or failing to persist the final state leaves a conservative delivery check on restart. The marker is session-only on other platforms. SMTP has no transaction shared with the local profile, so verify delivery with the provider before retrying. Accepted messages awaiting local space have a filing action that never calls SMTP.
+
+The host bounds the file read on the opened handle. A batch that would exceed 2,500 records, the 32 MiB search and calendar budget or the 56 MiB message storage budget is rejected before changing the local list. The serialized profile has a separate 80 MiB cap. Existing data remains available for local cleanup. These limits reduce resource pressure and do not bound total application memory.
 
 ## Server and local boundaries
 

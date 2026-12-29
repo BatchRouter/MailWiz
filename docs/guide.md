@@ -12,7 +12,7 @@ MailWiz keeps a readable local representation. It discards the original MIME byt
 
 Choose **Accounts** in the header or **Add account** in the sidebar. Select Gmail, Outlook, iCloud, Yahoo, Fastmail or Custom. The preview does not include Google or Microsoft application credentials. Browser sign-in requires a registered desktop application. Follow the [provider guide](providers.md). For accounts that support app passwords, generate a dedicated one through the provider. Never put a personal password, access token or app secret into an issue.
 
-A successful sign-in reads up to 25 recent messages from INBOX. Select an account and choose **Check inbox** to refresh it. Each connection is explicit. Use the unified inbox to search across downloaded messages. In the unified inbox, **Check inbox** checks all signed-in accounts in sequence. An unavailable account does not block the rest. The reader keeps your current selection. **On this device** shows imported messages. Sign out from Accounts to drop a local session. Forgetting the account removes its settings and leaves downloaded mail available. Use the provider's own security page to revoke a grant.
+A successful sign-in reads up to 25 recent messages from INBOX. Select an account and choose **Check inbox** to refresh it. Each connection is explicit. Use the unified inbox to search across downloaded messages. Under **All accounts**, **Check inbox** checks all signed-in accounts in sequence. An unavailable account does not block the rest. The reader keeps your current selection. **On this device** shows imported messages. Sign out from Accounts to drop a local session. Forgetting the account removes its settings and leaves downloaded mail available. Use the provider's own security page to revoke a grant.
 
 The [network adapter](delivery.md) uses IMAP over TLS and sends plain text through TLS-protected SMTP. Local read, snooze, archive, tag and trash actions do not change the provider's mailbox. This preview has no background server sync, push, server-side deletion or Sent-folder upload. A removed local message can return on the next refresh.
 
@@ -28,13 +28,21 @@ Search applies to the current account and folder. Select **All mail** to include
 | `tag:travel after:2026-01-01` | Labeled items after the specified date |
 | `to:alex before:2027-01-01` | Recipient and message date |
 
-Choose **Filter** to save a search, show unread messages, require an attachment or reverse the list. Reopen saved searches from the sidebar. Clear filters when mail seems missing. Use the pin to star a message. **More** contains read status, find in message, copy, snooze and a local label. Snoozing hides a message from Inbox for 24 hours. Trash is restorable. Permanent removal requires confirmation and only affects the local copy.
+Choose the filter icon next to **Check inbox** to save a search, show unread messages, require an attachment or reverse the list. Reopen saved searches from the sidebar. Clear filters when mail seems missing. Use the pin to star a message. **More** contains read status, find in message, copy, snooze and a local label. Snoozing hides a message from Inbox for 24 hours. Trash is restorable. Permanent removal requires confirmation and only affects the local copy.
 
 ## Read and reply
 
 Inspect the full address. Display names, dates, links and attachment labels come from the sender and can be deceptive. A pin, avatar or familiar name does not verify identity. The reader prefers plain text, or shows text extracted from HTML. It never follows a link or displays an attachment. Use **Copy message** to copy the text of a long letter when the on-screen preview is shortened. Treat pasted content with care.
 
 **Compose** reopens the current draft. Enter bare email addresses separated by commas. Use **Cc / Bcc** for additional recipients. Select a connected sender. **Edit signature** changes your saved text, and **Signature** inserts it. Review recipients and choose **Send now** to submit. SMTP acceptance cannot guarantee delivery. Check the provider before retrying an ambiguous timeout. Reply and forward quote short messages as text. Check the recipient and quotation carefully. Long originals may be omitted. This preview does not upload attachments, generate formatted email or support server drafts.
+
+### If sending stops
+
+Choose **Review & send** to check the address list locally, then **Send now** to contact the server. On Windows the app must be able to save the profile before starting the submission. A locked, damaged or unwritable profile prevents sending. Do not remove the lock or the profile file.
+
+If the connection drops or the application closes during submission, confirm the outcome with your provider. The absence of a local Sent copy does not establish that the message failed. **I checked · return to draft** allows editing and a new send review. If the server accepted the message but the mailbox has no room, clear space and choose **Save to Sent**. That button only stores a local copy. You may instead discard the retained draft after checking the outcome.
+
+The marker survives restarts on Windows. Session-only platforms lose it on close. A 0.1.0 draft has no marker. Enter Cc or Bcc via the recipient switch and clear both fields to hide them again. A new draft has its own editing history.
 
 ## Plan your day
 

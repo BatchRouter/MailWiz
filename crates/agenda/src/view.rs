@@ -90,6 +90,14 @@ impl State {
         self.error = None;
     }
 
+    pub(super) fn after_import(&mut self, first_day: NaiveDate) {
+        // Sorting invalidates removal indices. Keep an open draft on its original day.
+        self.remove = None;
+        if !self.editing {
+            self.set_day(first_day);
+        }
+    }
+
     fn set_day(&mut self, day: NaiveDate) {
         if (1..=9999).contains(&day.year()) {
             self.day = day;
@@ -512,5 +520,29 @@ impl Agenda {
                 self.state = State::for_day(self.state.day);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn importing_during_edit_preserves_the_draft_day_and_clears_removal() {
+        let mut agenda = Agenda::default();
+        agenda.state.day = NaiveDate::from_ymd_opt(2028, 6, 15).unwrap();
+        agenda.state.editing = true;
+        agenda.state.draft.title = "Local draft".into();
+        agenda.state.remove = Some(0);
+        agenda
+            .import("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20280301\nEND:VEVENT\nEND:VCALENDAR")
+            .unwrap();
+        assert_eq!(agenda.state.remove, None);
+        agenda.create(false).unwrap();
+        assert_eq!(agenda.events[1].title, "Local draft");
+        assert_eq!(
+            agenda.events[1].first_day(),
+            NaiveDate::from_ymd_opt(2028, 6, 15).unwrap()
+        );
     }
 }

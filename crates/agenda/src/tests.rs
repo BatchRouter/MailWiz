@@ -224,3 +224,20 @@ fn headless_views_fit_at_both_widths() {
         }
     }
 }
+
+#[test]
+fn utc_conversion_and_fixed_width_dates_must_round_trip() {
+    let mut agenda = Agenda::default();
+    for invalid in [
+        "DTSTART;TZID=Etc/GMT+1:99991231T233000",
+        "DTSTART;TZID=Etc/GMT-1:00010101T003000",
+        "DTSTART:2026 101",
+        "DTSTART:20260101T09 000",
+    ] {
+        assert!(agenda.import(&calendar(invalid)).is_err(), "{invalid}");
+    }
+    assert!(agenda.is_empty());
+    let source = calendar("DTSTART;TZID=Etc/GMT+1:99991231T220000");
+    assert_eq!(agenda.import(&source).unwrap(), 1);
+    assert!(agenda.export().contains("DTSTART:99991231T230000Z"));
+}

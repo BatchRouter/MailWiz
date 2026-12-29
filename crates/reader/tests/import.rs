@@ -226,3 +226,18 @@ fn rejects_container_formats_bad_headers_and_truncated_apple_messages() {
         assert!(read(raw).is_string(), "{raw:?}");
     }
 }
+
+#[test]
+fn hidden_non_void_elements_stay_hidden_with_trailing_slashes() {
+    let msg = one(b"Subject: Hidden\nContent-Type: text/html\n\n\
+        <div hidden/>bait<img src='hidden'><span/>secret</span></div>\
+        <script/>unwanted()</script><p>Visible</p>");
+    assert_eq!(msg["body"], "Visible");
+}
+
+#[test]
+fn calendar_limit_covers_utf8_expansion() {
+    let mut raw = b"Subject: Meeting\nContent-Type: application/ics\n\nBEGIN:VCALENDAR\n".to_vec();
+    raw.extend(vec![0xff; 90_000]);
+    assert_eq!(read(&raw), "Calendar data exceeds 256 KiB.");
+}

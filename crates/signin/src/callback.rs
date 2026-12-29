@@ -42,7 +42,18 @@ fn parse(bytes: &[u8], authority: &str, state: &CsrfToken, microsoft: bool) -> C
     let Some(query) = request.path.and_then(|s| s.strip_prefix("/?")) else {
         return Callback::Ignore;
     };
-    if query.contains('#') {
+    // This listener consumes exactly one bodyless redirect per connection.
+    // Reject framing headers and malformed escapes before form decoding.
+    if request.headers.iter().any(|header| {
+        header.name.eq_ignore_ascii_case("transfer-encoding")
+            || header.name.eq_ignore_ascii_case("content-length")
+    }) || query.contains('#')
+        || query.split('%').skip(1).any(|part| {
+            part.as_bytes()
+                .get(..2)
+                .is_none_or(|hex| !hex.iter().all(u8::is_ascii_hexdigit))
+        })
+    {
         return Callback::Ignore;
     }
     let (mut code, mut returned_state, mut error, mut issuer) = (None, None, None, None);
@@ -182,6 +193,10 @@ mod tests {
         for packet in [
             "GET /?state=one&code=ok HTTP/1.1\r\nHost: wrong:31031",
             "GET /?state=one&code=ok HTTP/1.1\r\nHost: localhost:31031\r\nHost: localhost:31031",
+            "GET /?state=one&code=ok HTTP/1.1\r\nHost: localhost:31031\r\nContent-Length: 4",
+            "GET /?state=one&code=ok HTTP/1.1\r\nHost: localhost:31031\r\nTransfer-Encoding: chunked",
+            "GET /?state=one&code=bad% HTTP/1.1\r\nHost: localhost:31031",
+            "GET /?state=one&code=bad%0x HTTP/1.1\r\nHost: localhost:31031",
             "GET /?state=one&code=ok HTTP/1.1",
             "POST /?state=one&code=ok HTTP/1.1\r\nHost: localhost:31031",
             "GET http://localhost:31031/?state=one&code=ok HTTP/1.1\r\nHost: localhost:31031",

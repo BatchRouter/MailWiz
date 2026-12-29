@@ -23,6 +23,8 @@ Google recommends browser sign-in where available. App passwords may be unavaila
 
 Choose **Gmail** and **Sign in with Google**, or choose **Outlook**. Enter the mailbox address and the public desktop client ID from the relevant setup below. For Google, also enter the masked application secret if issued. Choose **Continue with Google** or **Continue with Microsoft** and finish consent in the default browser within three minutes. Pick the same address you entered in MailWiz. Return to MailWiz for the mailbox result.
 
+MailWiz checks the sender address and both server settings before opening the browser. The delivery worker checks the full preset again before using an access token. Select the original provider again if you see an unexpected server or username in a saved profile.
+
 MailWiz checks the registration format before launching your browser. The provider verifies the actual registration and permissions. If a connection fails, your public client ID and mailbox address remain in the form for another attempt. Re-enter any masked values. Leaving Accounts clears the form. Sessions end when you sign out, close the app or the provider expires the token. Sign in again to renew access.
 
 ## Gmail and Google Workspace
@@ -44,6 +46,8 @@ MailWiz checks the registration format before launching your browser. The provid
 [Microsoft desktop registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) · [Delegated Exchange permissions](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) · [Outlook.com settings](https://support.microsoft.com/en-us/outlook/pop-imap-and-smtp-settings-for-outlook-com) · [Exchange SMTP policy](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission)
 
 ## Build and integration
+
+The local listener accepts a single bodyless browser redirect. It ignores redirects with a declared body, transfer encoding or malformed percent escapes. A valid callback can still complete that attempt within the original time limit.
 
 The project owner can supply registered desktop IDs through `MAILWIZ_GOOGLE_CLIENT_ID` and `MAILWIZ_MICROSOFT_CLIENT_ID` when compiling. Google desktop registrations can also supply `MAILWIZ_GOOGLE_CLIENT_SECRET`. Every compiled-in value is public to anyone who can inspect the executable. Use only a registration intended for native public distribution. Keep web app secrets, private keys, provider credentials and access tokens out of builds, source and logs. A runtime client ID always selects its own registration. A blank ID selects the compiled default.
 

@@ -73,7 +73,19 @@ fn nav(ui: &mut Ui, active: bool, icon: Icon, label: &str, count: usize) -> bool
         color,
         color,
     );
-    let right = if count > 0 { 36. } else { 7. };
+    if res.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            7.,
+            Stroke::new(1.5_f32, p.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let right = if count > 0 {
+        14. + 8. * count.to_string().len() as f32
+    } else {
+        7.
+    };
     if count > 0 {
         ui.painter().text(
             rect.right_center() - vec2(11., 0.),
@@ -85,9 +97,8 @@ fn nav(ui: &mut Ui, active: bool, icon: Icon, label: &str, count: usize) -> bool
     }
     ui.painter()
         .with_clip_rect(
-            rect.shrink2(vec2(right, 0.))
-                .union(egui::Rect::from_min_size(rect.min, vec2(40., 35.)))
-                .intersect(rect),
+            egui::Rect::from_min_max(rect.min, rect.max - vec2(right, 0.))
+                .intersect(ui.clip_rect()),
         )
         .text(
             pos + vec2(35., 0.),
@@ -158,13 +169,12 @@ impl Desk {
                     {
                         self.go(View::Accounts)
                     }
-                    if !small
-                        && ui
-                            .add(Button::icon(
-                                Icon::Open,
-                                t(sv, "Open mail or calendar", "Öppna brev eller kalender"),
-                            ))
-                            .clicked()
+                    if ui
+                        .add(Button::icon(
+                            Icon::Open,
+                            t(sv, "Open mail or calendar", "Öppna brev eller kalender"),
+                        ))
+                        .clicked()
                     {
                         self.choose(ui.ctx())
                     }
@@ -184,18 +194,24 @@ impl Desk {
         let p = palette(ui.ctx());
         let sv = self.p.appearance.sv;
         egui::Panel::bottom("status")
-            .exact_size(32.)
+            .exact_size(if self.original_profile_failed { 56. } else { 32. })
             .frame(
                 Frame::new()
                     .fill(p.panel)
                     .inner_margin(Margin::symmetric(12, 0)),
             )
             .show_inside(ui, |ui| {
+                if self.original_profile_failed {
+                    ui.add_space(3.);
+                    ui.colored_label(p.warning, t(
+                        sv,
+                        "Profile unavailable · Changes will be lost on close · Existing file preserved",
+                        "Profilen kan inte öppnas · Ändringar försvinner vid avslut · Filen bevaras",
+                    ));
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let msg = if self.original_profile_failed {
-                        "Profile unavailable. Session only. Existing file preserved."
-                    } else if self.save_error {
-                        "Saving failed. Check free space and retry."
+                    let msg = if self.save_error {
+                        t(sv, "Saving failed. Check free space and retry.", "Kunde inte spara. Kontrollera ledigt utrymme och försök igen.")
                     } else if let Some(job) = &self.job {
                         ui.spinner();
                         &job.name
@@ -207,6 +223,8 @@ impl Desk {
                             "Demo mailbox · Sample messages only",
                             "Demo · Endast exempelmeddelanden",
                         )
+                    } else if self.original_profile_failed {
+                        t(sv, "Session only", "Endast denna session")
                     } else if self.path.is_none() {
                         t(
                             sv,
@@ -214,7 +232,7 @@ impl Desk {
                             "Endast denna session",
                         )
                     } else if self.dirty.is_some() {
-                        "Saving…"
+                        t(sv, "Saving…", "Sparar…")
                     } else {
                         t(
                             sv,
@@ -237,7 +255,7 @@ impl Desk {
                     ui.add_sized(
                         [width, 25.],
                         egui::Label::new(RichText::new(msg).size(12.).color(
-                            if self.save_error || self.original_profile_failed {
+                            if self.save_error {
                                 p.warning
                             } else {
                                 p.muted
@@ -249,11 +267,11 @@ impl Desk {
                     .on_hover_text(msg);
                     if self.job.is_none() {
                         if self.save_error {
-                            if ui.small_button("Retry").clicked() {
+                            if ui.small_button(t(sv,"Retry","Försök igen")).clicked() {
                                 self.dirty();
                                 self.flush()
                             }
-                            if ui.small_button("Quit without saving").clicked() {
+                            if ui.small_button(t(sv,"Quit without saving","Avsluta utan att spara")).clicked() {
                                 self.quit_unsaved = true;
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close)
                             }
@@ -326,12 +344,12 @@ impl Desk {
                     .size(13.),
             );
             ui.add_space(5.);
-            if !self.p.accounts.is_empty()
+            if (self.account.is_some() || !self.p.accounts.is_empty())
                 && nav(
                     ui,
                     self.account.is_none(),
                     Icon::Grid,
-                    t(sv, "Unified inbox", "Alla inkorgar"),
+                    t(sv, "All accounts", "Alla konton"),
                     0,
                 )
             {
@@ -379,7 +397,13 @@ impl Desk {
                 ui.add_space(12.);
                 ui.label(t(sv, "Saved searches", "Sparade sökningar"));
                 for q in self.p.saved.clone() {
-                    if nav(ui, self.query == q, Icon::Search, &q, 0) {
+                    if nav(
+                        ui,
+                        self.folder == Folder::All && self.query == q,
+                        Icon::Search,
+                        &q,
+                        0,
+                    ) {
                         self.folder(Folder::All);
                         self.query = q;
                     }
@@ -403,14 +427,12 @@ impl Desk {
         }
         let split = ui.available_width() >= 755. && self.p.appearance.reading_pane;
         let mut rows = self.visible();
+        // Keep a just-opened unread message in the reader after marking it read.
         if self
             .selected
-            .is_none_or(|i| i >= self.p.mail.len() || !rows.contains(&i) && !self.full)
+            .is_none_or(|i| i >= self.p.mail.len() || !self.full && !rows.contains(&i))
         {
-            self.selected = rows.first().copied()
-        }
-        if self.selected.is_none() {
-            self.full = false
+            self.reset_selection(&rows);
         }
         let list = split || !self.full;
         if list {
@@ -427,38 +449,128 @@ impl Desk {
                     .fill(p.bg)
                     .inner_margin(Margin::symmetric(12, 14)),
             );
-            panel.show_inside(ui,|ui|{
- ui.horizontal(|ui|{
- if !wide||!self.p.appearance.sidebar{ui.menu_button(t(sv,"Folders","Mappar"),|ui|{ui.set_width(205.);self.sidebar(ui);});}
- let label=self.folder.label(sv);ui.label(fonts::weight(ui.ctx(),label,680.).size(19.));
- ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
- if ui.add(Button::icon(Icon::Refresh,t(sv,"Check inbox","Hämta e-post"))).clicked(){self.sync(ui.ctx());}
- ui.menu_button(t(sv,"Filter","Filter"),|ui|{
- if ui.checkbox(&mut self.p.appearance.unread_only,t(sv,"Unread only","Endast olästa")).changed(){self.dirty()}
- ui.checkbox(&mut self.attached,t(sv,"Attachments","Bilagor"));
- ui.checkbox(&mut self.oldest,t(sv,"Oldest first","Äldst först"));
- if !self.query.trim().is_empty(){let saved=self.p.saved.contains(&self.query);if ui.button(if saved{"Remove saved search"}else{"Save search"}).clicked(){if saved{self.p.saved.retain(|v|v!=&self.query)}else if self.p.saved.len()<16{self.p.saved.push(self.query.clone())}self.dirty();ui.close();}}
- if ui.button(t(sv,"Clear filters","Rensa filter")).clicked(){self.attached=false;self.oldest=false;self.p.appearance.unread_only=false;self.query.clear();self.dirty();ui.close()}
- ui.separator();ui.label("from:  to:  subject:  tag:\nbefore:  after:  is:unread\nhas:attachment  has:invite");
- });
- });
- });
- ui.add_space(9.);
- let response=ui.add(SearchField::new(&mut self.query,t(sv,"Search mail","Sök e-post")).width(ui.available_width()).shortcut());
- if self.focus_search{response.request_focus();self.focus_search=false}
- if response.changed(){self.confirm=Confirm::None;self.full=false;self.selected=None;rows=self.visible();self.selected=rows.first().copied();}
- ui.add_space(7.);
- if self.attached||self.p.appearance.unread_only||!self.query.is_empty(){ui.label(format!("{} {}",rows.len(),t(sv,"matches","träffar")));}
- if rows.is_empty(){ui.add_space(32.);ui.vertical_centered(|ui|{
- ui.label(t(sv,"No messages here","Inga meddelanden här"));ui.add_space(8.);
- if ui.add(Button::quiet(Icon::Open,t(sv,"Open a file","Öppna fil"))).clicked(){self.choose(ui.ctx())}
- if !split&&ui.add(Button::primary(Icon::Plus,t(sv,"Add account","Lägg till konto"))).clicked(){self.go(View::Accounts)}
- });return}
- let h=if self.p.appearance.compact{50.}else if self.p.appearance.snippet{79.}else{62.};
- ScrollArea::vertical().id_salt("threads").auto_shrink([false,false]).show_rows(ui,h,rows.len(),|ui,range|{
- for idx in range{let i=rows[idx];if self.row(ui,i,h){self.select(i)}}
- });
- });
+            panel.show_inside(ui, |ui| {
+                let mut refresh_rows = false;
+                ui.horizontal(|ui| {
+                    if !wide || !self.p.appearance.sidebar {
+                        ui.menu_button(t(sv, "Folders", "Mappar"), |ui| {
+                            ui.set_width(205.);
+                            self.sidebar(ui);
+                            refresh_rows = self.selected.is_none();
+                        });
+                    }
+                    let label = self.folder.label(sv);
+                    let width = (ui.available_width() - 91.).max(32.);
+                    ui.add_sized(
+                        [width, 32.],
+                        egui::Label::new(fonts::weight(ui.ctx(), label, 680.).size(19.))
+                            .truncate()
+                            .halign(Align::Min),
+                    )
+                    .on_hover_text(label);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(Button::icon(
+                                Icon::Refresh,
+                                t(sv, "Check inbox", "Hämta e-post"),
+                            ))
+                            .clicked()
+                        {
+                            self.sync(ui.ctx());
+                        }
+                        let filter = Button::tab(
+                            self.filtered() || self.oldest,
+                            Icon::Filter,
+                            t(sv, "Filter and sort", "Filtrera och sortera"),
+                        )
+                        .icon_only();
+                        wiz_ui::button::menu(ui, filter, |ui| {
+                            refresh_rows |= self.filters(ui);
+                        });
+                    });
+                });
+                ui.add_space(9.);
+                let response = ui.add(
+                    SearchField::new(&mut self.query, t(sv, "Search mail", "Sök e-post"))
+                        .shortcut(),
+                );
+                if self.focus_search {
+                    response.request_focus();
+                    self.focus_search = false;
+                }
+                // A popup can change the folder, account, saved search or filters in this pass.
+                if response.changed() || refresh_rows {
+                    rows = self.visible();
+                    self.reset_selection(&rows);
+                }
+                ui.add_space(7.);
+                if self.filtered() {
+                    ui.horizontal_wrapped(|ui| {
+                        let count = match (sv, rows.len()) {
+                            (true, 1) => "1 träff".to_owned(),
+                            (false, 1) => "1 match".to_owned(),
+                            (true, n) => format!("{n} träffar"),
+                            (false, n) => format!("{n} matches"),
+                        };
+                        ui.label(RichText::new(count).color(p.muted));
+                        if ui
+                            .add(Button::quiet(
+                                Icon::Close,
+                                t(sv, "Clear filters", "Rensa filter"),
+                            ))
+                            .clicked()
+                        {
+                            self.clear_filters();
+                            rows = self.visible();
+                            self.reset_selection(&rows);
+                        }
+                    });
+                }
+                if rows.is_empty() {
+                    ui.add_space(32.);
+                    ui.vertical_centered(|ui| {
+                        if self.filtered() {
+                            ui.label(t(sv, "No matching messages", "Inga matchande meddelanden"));
+                        } else {
+                            ui.label(t(sv, "No messages here", "Inga meddelanden här"));
+                            if ui
+                                .add(Button::quiet(Icon::Open, t(sv, "Open a file", "Öppna fil")))
+                                .clicked()
+                            {
+                                self.choose(ui.ctx())
+                            }
+                            if !split
+                                && ui
+                                    .add(Button::primary(
+                                        Icon::Plus,
+                                        t(sv, "Add account", "Lägg till konto"),
+                                    ))
+                                    .clicked()
+                            {
+                                self.go(View::Accounts)
+                            }
+                        }
+                    });
+                    return;
+                }
+                let h = if self.p.appearance.compact {
+                    50.
+                } else if self.p.appearance.snippet {
+                    79.
+                } else {
+                    62.
+                };
+                ScrollArea::vertical()
+                    .id_salt("threads")
+                    .auto_shrink([false, false])
+                    .show_rows(ui, h, rows.len(), |ui, range| {
+                        for &i in &rows[range] {
+                            if self.row(ui, i, h) {
+                                self.select(i)
+                            }
+                        }
+                    });
+            });
         }
         if split || !list {
             egui::CentralPanel::default()
@@ -470,6 +582,10 @@ impl Desk {
                 .show_inside(ui, |ui| {
                     if let Some(i) = self.selected {
                         self.read(ui, i, split)
+                    } else if self.filtered() || !self.p.mail.is_empty() {
+                        ui.centered_and_justified(|ui| {
+                            ui.label(t(sv, "No message selected", "Inget meddelande valt"));
+                        });
                     } else {
                         ui.add_space((ui.available_height() * 0.22).max(5.));
                         ui.vertical_centered(|ui| {
@@ -517,6 +633,86 @@ impl Desk {
                 });
         }
     }
+    fn filtered(&self) -> bool {
+        self.attached || self.p.appearance.unread_only || !self.query.trim().is_empty()
+    }
+
+    fn reset_selection(&mut self, rows: &[usize]) {
+        self.confirm = Confirm::None;
+        self.search_body = false;
+        self.body_query.clear();
+        self.full = false;
+        self.selected = rows.first().copied();
+    }
+
+    fn clear_filters(&mut self) {
+        self.attached = false;
+        self.oldest = false;
+        self.query.clear();
+        if self.p.appearance.unread_only {
+            self.p.appearance.unread_only = false;
+            self.dirty();
+        }
+    }
+
+    fn filters(&mut self, ui: &mut Ui) -> bool {
+        let sv = self.p.appearance.sv;
+        ui.set_min_width(195.);
+        let mut changed = wiz_ui::checkbox(
+            ui,
+            &mut self.p.appearance.unread_only,
+            t(sv, "Unread only", "Endast olästa"),
+        )
+        .changed();
+        if changed {
+            self.dirty();
+        }
+        changed |= wiz_ui::checkbox(
+            ui,
+            &mut self.attached,
+            t(sv, "With attachments", "Med bilagor"),
+        )
+        .changed();
+        changed |=
+            wiz_ui::checkbox(ui, &mut self.oldest, t(sv, "Oldest first", "Äldst först")).changed();
+        ui.separator();
+        if !self.query.trim().is_empty() {
+            let saved = self.p.saved.contains(&self.query);
+            let label = if saved {
+                t(sv, "Remove saved search", "Ta bort sparad sökning")
+            } else {
+                t(sv, "Save search", "Spara sökning")
+            };
+            if ui
+                .add_enabled(saved || self.p.saved.len() < 16, egui::Button::new(label))
+                .on_disabled_hover_text(t(
+                    sv,
+                    "Remove a saved search first",
+                    "Ta bort en sparad sökning först",
+                ))
+                .clicked()
+            {
+                if saved {
+                    self.p.saved.retain(|v| v != &self.query)
+                } else {
+                    self.p.saved.push(self.query.clone())
+                }
+                self.dirty();
+                ui.close();
+            }
+        }
+        if ui.button(t(sv, "Clear filters", "Rensa filter")).clicked() {
+            self.clear_filters();
+            changed = true;
+            ui.close();
+        }
+        ui.separator();
+        ui.label(
+            "from:  to:  subject:  tag:\nbefore:  after:  is:unread\nhas:attachment  has:invite",
+        );
+        changed
+    }
+
     fn visible(&self) -> Vec<usize> {
         let query = self.query.to_lowercase();
         let time = now();
@@ -551,7 +747,16 @@ impl Desk {
                 egui::WidgetType::SelectableLabel,
                 true,
                 selected,
-                format!("{} {}", name, d.subject),
+                format!(
+                    "{} · {} · {}",
+                    name,
+                    title(d),
+                    if m.read {
+                        t(self.p.appearance.sv, "Read", "Läst")
+                    } else {
+                        t(self.p.appearance.sv, "Unread", "Oläst")
+                    }
+                ),
             )
         });
         if selected || res.hovered() {
@@ -630,8 +835,7 @@ impl Desk {
             title(d),
         );
         if h > 68. {
-            let preview = d
-                .body
+            let preview = d.body[..d.body.floor_char_boundary(320)]
                 .split_whitespace()
                 .take(14)
                 .collect::<Vec<_>>()
@@ -639,5 +843,38 @@ impl Desk {
             draw(40., 10., 12.5, 400., p.muted, &preview)
         }
         res.clicked()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtering_resets_the_reader_and_cancels_pending_delete() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        desk.select(0);
+        desk.confirm = Confirm::Delete(desk.p.mail[0].key.clone());
+        desk.search_body = true;
+        desk.body_query = "old".into();
+        desk.query = "is:unread".into();
+        let rows = desk.visible();
+        assert_eq!(rows, [1, 2, 4]);
+        desk.reset_selection(&rows);
+        assert_eq!(desk.selected, Some(1));
+        assert!(!desk.full && !desk.search_body && desk.body_query.is_empty());
+        assert!(desk.confirm == Confirm::None);
+        desk.p.appearance.unread_only = true;
+        desk.select(1);
+        assert!(desk.full && desk.selected == Some(1));
+        assert_eq!(desk.visible(), [2, 4]);
+        desk.attached = true;
+        desk.query = "-has:attachment".into();
+        assert!(desk.visible().is_empty());
+        desk.clear_filters();
+        assert!(!desk.filtered());
+        assert_eq!(desk.visible().len(), desk.p.mail.len());
+        assert!(desk.dirty.is_some());
     }
 }
