@@ -61,7 +61,7 @@ The guest exports memory and two functions. Call allocate(len) once, write the r
 }]
 ~~~
 
-The html flag means the preview came from HTML. Both paths yield plain text. The calendar field contains decoded iCalendar text or an empty string. Dates are RFC 3339 when parseable. The instance must be discarded after copying the response. The native rlib is available for tests only.
+The html flag means the preview came from HTML. Both paths yield text. Optional presentation ranges drive the native styling described above. The calendar field contains decoded iCalendar text or an empty string. Dates are RFC 3339 when parseable. The instance must be discarded after copying the response. The native rlib is available for tests only.
 
 The display fields `from`, `to` and `cc` each show up to 32 mailboxes. Display text may be cleaned or shortened. Use the separate reply fields when preparing a draft. The guest accepts a single bare ASCII mailbox or one enclosed in angle brackets when the parsed address matches its original bytes exactly. The host must validate the candidate and let the user review it. All addresses remain unverified.
 

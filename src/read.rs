@@ -137,10 +137,17 @@ fn web_host(value: &str) -> Option<&str> {
 
 fn check_link(label: &str, target: &str) -> bool {
     let Some(host) = web_host(target) else {
-        return !target
-            .get(..7)
-            .is_some_and(|s| s.eq_ignore_ascii_case("mailto:"))
-            || label.contains("://");
+        let Some(address) = target
+            .get(7..)
+            .filter(|_| target[..7].eq_ignore_ascii_case("mailto:"))
+        else {
+            return true;
+        };
+        let display = label.trim();
+        return address.contains(['?', '#', '%'])
+            || mailwiz_delivery::validate_mailbox(address).is_err()
+            || display.contains("://")
+            || display.contains('@') && !display.eq_ignore_ascii_case(address);
     };
     if target
         .get(..5)
@@ -714,6 +721,12 @@ mod tests {
             "https://example.test/orders"
         ));
         assert!(!check_link("See my orders", "https://example.test/"));
+        assert!(check_link("team@example.test", "mailto:other@example.test"));
+        assert!(check_link(
+            "Contact",
+            "mailto:team@example.test?bcc=other@example.test"
+        ));
+        assert!(!check_link("Contact", "mailto:team@example.test"));
         assert!(active_extension("report.pdf.eXe ."));
         assert!(!active_extension("report.pdf"));
     }
