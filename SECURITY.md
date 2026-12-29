@@ -1,6 +1,6 @@
 # MailWiz security and privacy
 
-MailWiz 0.1.4 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
+MailWiz 0.1.5 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
 
 ## Opening mail
 
@@ -36,9 +36,17 @@ When you select a Google Desktop JSON file, MailWiz reads up to 64 KiB plus one 
 
 Windows uses per-user DPAPI for the local snapshot. Credentials are excluded from serialization. No plaintext fallback is used if protection fails. Memory, crash dumps, clipboard, file exports, screenshots, OS backups and other software running under your login are outside this guarantee. The preview does not erase the provider's copy when you delete local mail.
 
+## Remembering access on Windows
+
+A separate confirmation after a successful connection can store one provider app password or renewable browser grant in [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw). The generic entry is local to this Windows user and computer. Its random target starts with `MailWiz/SignIn/v1/`. Other programs running as this user can read generic credentials. Session-only access remains the default. Temporary profiles, custom server configurations, demo mode, macOS and Linux have no credential storage fallback.
+
+The encrypted mailbox contains a random reference. The vault record binds the service configuration, mailbox, credential type and original registration. Browser records contain the refresh credential and necessary desktop client details. The current access token stays in memory. Loading a profile never fetches a credential or reconnects in the background. The person using MailWiz must choose the saved account explicitly.
+
+To avoid reusing a rotated grant, MailWiz removes the stored refresh credential before redemption and stores the replacement on success. A crash, failed exchange or oversized replacement can leave an unusable reference. Remove it and reconnect interactively. Sign out or forget the account before deleting the profile, uninstalling or downgrading. Those operations outside MailWiz can leave orphaned entries. Remove any such entries in Windows Credential Manager and revoke provider access separately. [Microsoft token lifetime and rotation](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens) · [Google token handling](https://developers.google.com/identity/protocols/oauth2/resources/best-practices)
+
 ## December 2026 review
 
-The 0.1.3 audit covers the decoder interface, reply addressing, credential handling, file snapshots, send state and dependency lockfiles. The regression suites use synthetic input. They cannot establish real provider interoperability or replace an independent security assessment.
+The 0.1.5 review adds opt-in storage, rotation and removal checks to the 0.1.3 review of the decoder interface, reply addressing, credential handling, file snapshots, send state and dependency lockfiles. The regression suites use synthetic input. They cannot establish real provider interoperability or replace an independent security assessment.
 
 The dependency scan flagged maintenance advisories for [chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543.html), [chrono-tz](https://rustsec.org/advisories/RUSTSEC-2026-0555.html), [zbus_names](https://rustsec.org/advisories/RUSTSEC-2026-0371.html), [zvariant](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) and [zvariant_derive](https://rustsec.org/advisories/RUSTSEC-2026-0372.html). No patched versions were listed at review time. Track the calendar and desktop dependency paths separately. Recheck all five lockfiles before a release.
 

@@ -504,3 +504,310 @@ fn simultaneous_workers_share_one_renewal() {
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+fn never_exchange(_: HttpRequest) -> io::Result<HttpResponse> {
+    panic!("Unexpected token request")
+}
+
+#[test]
+fn vault_password_binds_first_use_and_round_trips_only_for_the_exact_mailbox() {
+    let password = Session::password(Zeroizing::new("temporary grouped password".into()));
+    assert!(password.resumable());
+    assert!(password.export_for_vault(None, EMAIL, "nonempty").is_err());
+    assert!(
+        password
+            .export_for_vault(Some(false), EMAIL, GOOGLE)
+            .is_err()
+    );
+    assert!(password.export_for_vault(None, " ", "").is_err());
+    let saved = password.export_for_vault(None, EMAIL, "").unwrap();
+    let other = "other@example.invalid";
+    assert!(password.clone().credential(None, other).is_err());
+    assert!(password.export_for_vault(None, other, "").is_err());
+    assert!(Session::resume_from_vault(None, other, "", &saved).is_err());
+    assert!(Session::resume_from_vault(None, EMAIL, "id", &saved).is_err());
+    assert!(Session::resume_from_vault(Some(false), EMAIL, GOOGLE, &saved).is_err());
+    assert!(Session::resume_from_vault(Some(true), EMAIL, AZURE, &saved).is_err());
+    let restored = Session::resume_from_vault(None, EMAIL, "", &saved).unwrap();
+    assert_eq!(
+        restored.credential(None, EMAIL).unwrap().as_str(),
+        "temporary grouped password"
+    );
+    assert!(
+        restored
+            .credential(None, "test+mail@EXAMPLE.INVALID")
+            .is_err()
+    );
+    assert!(restored.credential(Some(false), EMAIL).is_err());
+    assert!(restored.export_for_vault(None, other, "").is_err());
+    assert_eq!(*restored.export_for_vault(None, EMAIL, "").unwrap(), *saved);
+    for value in ["", " ", "a\0b", "p\r\n"] {
+        let session = Session::password(Zeroizing::new(value.to_owned()));
+        assert!(!session.resumable());
+        assert!(session.export_for_vault(None, EMAIL, "").is_err());
+    }
+}
+
+#[test]
+fn vault_rejects_truncated_overlong_unrecognized_and_ambiguous_payloads_locally() {
+    for ms in [false, true] {
+        let id = if ms { AZURE } else { GOOGLE };
+        let session = synthetic_session(ms, true, INITIAL);
+        let payload = session.export_for_vault(Some(ms), EMAIL, id).unwrap();
+        for n in 0..payload.len() {
+            assert!(Session::restore(Some(ms), EMAIL, id, &payload[..n], &never_exchange).is_err());
+        }
+        let mut malformed = payload.to_vec();
+        malformed.push(0);
+        assert!(Session::restore(Some(ms), EMAIL, id, &malformed, &never_exchange).is_err());
+        malformed.resize(2561, 0);
+        assert!(Session::restore(Some(ms), EMAIL, id, &malformed, &never_exchange).is_err());
+        for pos in [0, 2, 3, 4, 5, payload.len() - 1] {
+            let mut altered = payload.to_vec();
+            altered[pos] = 0xff;
+            assert!(Session::restore(Some(ms), EMAIL, id, &altered, &never_exchange).is_err());
+        }
+        for (provider, email, id) in [
+            (Some(ms), "other@example.invalid", id),
+            (Some(ms), " test+mail@example.invalid", id),
+            (Some(ms), EMAIL, " "),
+            (Some(ms), EMAIL, ""),
+            (
+                Some(ms),
+                EMAIL,
+                if ms {
+                    "12345678-9123-4567-89ab-cd0123456780"
+                } else {
+                    "another.apps.googleusercontent.com"
+                },
+            ),
+            (None, EMAIL, ""),
+            (Some(!ms), EMAIL, if ms { GOOGLE } else { AZURE }),
+        ] {
+            assert!(session.export_for_vault(provider, email, id).is_err());
+            assert!(Session::restore(provider, email, id, &payload, &never_exchange).is_err());
+        }
+    }
+}
+
+#[test]
+fn vault_resumes_at_the_fixed_endpoint_and_exports_rotation_without_bearers() {
+    for ms in [false, true] {
+        let id = if ms { AZURE } else { GOOGLE };
+        let session = synthetic_session(ms, true, INITIAL);
+        session.simulate_sleep(Duration::from_secs(6000));
+        assert!(session.resumable());
+        let mut blob = session.export_for_vault(Some(ms), EMAIL, id).unwrap();
+        assert!(!blob.windows(12).any(|s| s == b"sample-token"));
+        for (old, access, reply) in [
+            ("initial", "new-access", ROTATED),
+            ("rotated", "sample-token", SESSION),
+            ("rotated", "sample-token", SESSION),
+        ] {
+            let calls = Cell::new(0);
+            let restored = Session::restore(Some(ms), EMAIL, id, &blob, &|req: HttpRequest| {
+                assert_eq!(req.method(), "POST");
+                assert_eq!(
+                    req.uri().to_string(),
+                    if ms {
+                        "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+                    } else {
+                        "https://oauth2.googleapis.com/token"
+                    }
+                );
+                let params: BTreeMap<_, _> =
+                    form_urlencoded::parse(req.body()).into_owned().collect();
+                assert_eq!(params["refresh_token"], old);
+                assert_eq!(params["grant_type"], "refresh_token");
+                assert_eq!(params["client_id"], id);
+                assert_eq!(
+                    params.get("client_secret").map(String::as_str),
+                    (!ms).then_some(SECRET)
+                );
+                assert!(
+                    !params.contains_key("authorization_code") && !params.contains_key("scope")
+                );
+                calls.set(calls.get() + 1);
+                ok_response(reply)
+            })
+            .unwrap();
+            assert!(restored.resumable());
+            assert_eq!(calls.get(), 1);
+            assert_eq!(
+                restored
+                    .obtain(Some(ms), EMAIL, &never_exchange)
+                    .unwrap()
+                    .as_str(),
+                access
+            );
+            blob = restored.export_for_vault(Some(ms), EMAIL, id).unwrap();
+            assert!(!blob.windows(access.len()).any(|s| s == access.as_bytes()));
+            assert!(blob.ends_with(b"rotated"));
+        }
+    }
+}
+
+#[test]
+fn vault_requires_a_renewable_session_and_a_valid_fresh_grant() {
+    for ms in [true, false] {
+        let id = if ms { AZURE } else { GOOGLE };
+        for s in [
+            synthetic_session(ms, false, INITIAL),
+            synthetic_session(ms, true, SESSION),
+        ] {
+            assert!(!s.resumable());
+            assert!(s.export_for_vault(Some(ms), EMAIL, id).is_err());
+        }
+        let payload = synthetic_session(ms, true, INITIAL)
+            .export_for_vault(Some(ms), EMAIL, id)
+            .unwrap();
+        for response in [
+            br#"{"error":"invalid_grant","error_description":"private"}"#.as_slice(),
+            br#"{"access_token":"private","token_type":"Bearer","expires_in":0}"#,
+            br#"{"access_token":"private","token_type":"Bearer"}"#,
+            br#"{"access_token":"private","refresh_token":"private","expires_in":3600,"token_type":"Bearer"}"#,
+            br#"{"access_token":"initial","token_type":"Bearer","expires_in":20}"#,
+        ] {
+            let error = Session::restore(Some(ms), EMAIL, id, &payload, &|_|ok_response(response)).err().unwrap();
+            assert!(!error.contains("private") && !error.contains("initial") && !error.contains(SECRET));
+        }
+    }
+}
+
+#[test]
+fn vault_capacity_reserves_a_binding_and_never_truncates() {
+    let sample = Session::password(Zeroizing::new("p".into()));
+    let overhead = sample.export_for_vault(None, EMAIL, "").unwrap().len() - 1;
+    let room = 2560 - 32 - overhead;
+    let fits = Session::password(Zeroizing::new("p".repeat(room)));
+    let blob = fits.export_for_vault(None, EMAIL, "").unwrap();
+    assert_eq!(blob.len(), 2528);
+    assert!(fits.resumable());
+    let over = Session::password(Zeroizing::new("p".repeat(room + 1)));
+    assert!(over.credential(None, EMAIL).is_ok());
+    assert!(!over.resumable());
+    assert!(over.export_for_vault(None, EMAIL, "").is_err());
+    let large = br#"{"access_token":"temporary","refresh_token":"sample","expires_in":3600,"token_type":"Bearer"}"#;
+    let encoded = String::from_utf8_lossy(large).replace("sample", &"X".repeat(2528));
+    let google = synthetic_session(false, true, encoded.as_bytes());
+    assert!(!google.resumable());
+    assert!(google.export_for_vault(Some(false), EMAIL, GOOGLE).is_err());
+}
+
+#[test]
+fn vault_removal_happens_immediately_before_the_first_rotation() {
+    let calls = Cell::new(0);
+    let account = synthetic_session(false, true, INITIAL);
+    let other = account.clone();
+    assert!(
+        account
+            .obtain_with(Some(false), EMAIL, &never_exchange, || panic!("too early"))
+            .is_ok()
+    );
+    let app = Session::password(Zeroizing::new("temporary".to_owned()));
+    assert!(
+        app.credential_before_renew(None, EMAIL, || panic!("password grant"))
+            .is_ok()
+    );
+    account.simulate_sleep(Duration::from_secs(3601));
+    assert!(
+        account
+            .obtain_with(Some(true), EMAIL, &never_exchange, || panic!(
+                "wrong provider"
+            ))
+            .is_err()
+    );
+    let error = account
+        .credential_before_renew(Some(false), EMAIL, || Err("private".into()))
+        .unwrap_err();
+    assert!(!error.contains("private"));
+    assert!(account.resumable());
+    let transport = |_: HttpRequest| {
+        assert_eq!(calls.get(), 1);
+        calls.set(2);
+        ok_response(ROTATED)
+    };
+    let value = account
+        .obtain_with(Some(false), EMAIL, &transport, || {
+            assert_eq!(calls.get(), 0);
+            calls.set(1);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(value.as_str(), "new-access");
+    assert_eq!(calls.get(), 2);
+    let fresh = other.export_for_vault(Some(false), EMAIL, GOOGLE).unwrap();
+    assert!(fresh.ends_with(b"rotated"));
+    assert!(
+        other
+            .obtain_with(Some(false), EMAIL, &never_exchange, || panic!(
+                "duplicate retirement"
+            ))
+            .is_ok()
+    );
+    other.simulate_sleep(Duration::from_secs(3601));
+    let refused = other.obtain_with(
+        Some(false),
+        EMAIL,
+        &|_| ok_response(br#"{"error":"invalid_grant"}"#),
+        || {
+            calls.set(3);
+            Ok(())
+        },
+    );
+    assert!(refused.is_err());
+    assert_eq!(calls.get(), 3);
+    assert!(!account.resumable());
+    assert!(
+        account
+            .export_for_vault(Some(false), EMAIL, GOOGLE)
+            .is_err()
+    );
+}
+
+#[test]
+fn vault_bundled_identity_must_match_the_build_without_a_runtime_override() {
+    for ms in [true, false] {
+        let registration = Registration::new(ms, EMAIL, "", "");
+        let fake = Registration {
+            microsoft: ms,
+            email: EMAIL,
+            id: if ms { AZURE } else { GOOGLE },
+            bundled: true,
+            secret: "",
+        };
+        if let Ok(app) = registration {
+            let grant = session::Grant::checked(
+                serde_json::from_slice(INITIAL).unwrap(),
+                session::Issued::now(),
+                true,
+            )
+            .unwrap();
+            let browser = Session::browser(app, grant);
+            let payload = browser.export_for_vault(Some(ms), EMAIL, "").unwrap();
+            assert!(browser.export_for_vault(Some(ms), EMAIL, app.id).is_err());
+            assert!(Session::restore(Some(ms), EMAIL, app.id, &payload, &never_exchange).is_err());
+            assert!(
+                Session::restore(Some(ms), EMAIL, "", &payload, &|_| ok_response(SESSION)).is_ok()
+            );
+            let mut mismatch = payload.to_vec();
+            mismatch[6 + EMAIL.len() + 2] ^= 1;
+            assert!(Session::restore(Some(ms), EMAIL, "", &mismatch, &never_exchange).is_err());
+        } else {
+            let grant = session::Grant::checked(
+                serde_json::from_slice(INITIAL).unwrap(),
+                session::Issued::now(),
+                true,
+            )
+            .unwrap();
+            let browser = Session::browser(fake, grant);
+            assert!(browser.export_for_vault(Some(ms), EMAIL, "").is_err());
+            let mut payload = synthetic_session(ms, true, INITIAL)
+                .export_for_vault(Some(ms), EMAIL, fake.id)
+                .unwrap();
+            payload[3] = payload[3].to_ascii_lowercase();
+            assert!(Session::restore(Some(ms), EMAIL, "", &payload, &never_exchange).is_err());
+            assert!(Session::restore(Some(ms), EMAIL, fake.id, &payload, &never_exchange).is_err());
+        }
+    }
+}

@@ -70,7 +70,7 @@ For a future **Save attachment** action, keep the original file name as display 
 
 ### Data on the computer
 
-The Windows profile uses user-scoped DPAPI. This helps protect files copied from disk. Programs already running as the same user may also use that user’s decryption privileges. Exported calendars can reveal names and locations. Keep authentication tokens out of settings, cache keys, clipboard histories, diagnostics, screenshots and crash reports. A production refresh-token design needs the OS credential vault, explicit account removal and revocation tests. Keep the current session-only storage boundary on platforms without a protected profile backend. [Profile code](../src/store.rs) · [Windows data protection](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+The Windows profile uses user-scoped DPAPI. This helps protect files copied from disk. Programs already running as the same user may also use that user’s decryption privileges. Exported calendars can reveal names and locations. Keep authentication tokens out of settings, cache keys, clipboard histories, diagnostics, screenshots and crash reports. The [optional Windows saved sign-in](providers.md#remember-a-sign-in-on-windows) uses Credential Manager with separate consent, explicit removal and pre-rotation deletion. Synthetic tests cover failure handling. A production rollout still needs live provider consent, refresh and revocation testing. Keep the current session-only storage boundary on platforms without a protected profile backend. [Profile code](../src/store.rs) · [Windows data protection](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
 
 ## Format coverage and tradeoffs
 

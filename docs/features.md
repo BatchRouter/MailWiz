@@ -1,4 +1,4 @@
-# MailWiz 0.1.4 feature inventory
+# MailWiz 0.1.5 feature inventory
 
 These are the controls and behaviors present in the preview. [Research candidates](research.md) include additional ideas that have not shipped. Try the sample mailbox with `mailwiz --demo`. Sign-in and submission are disabled in demo mode.
 
@@ -14,7 +14,7 @@ These are the controls and behaviors present in the preview. [Research candidate
 | Writing | 36. Reopen the current draft. 37. Reply with a short quotation. 38. Forward short messages as text. 39. Choose a sending identity and enter To, Cc and Bcc recipients. 40. Edit and insert a signature. |
 | Calendar | 41. Browse months. 42. Add local events. 43. Review an invitation before adding it. 44. Export a calendar. 45. Remove events. |
 | Appearance | 46. Choose a theme and accent. 47. Switch between English and Swedish. 48. Change row density and preview text. 49. Toggle the sidebar and reading pane. 50. Adjust text size, reader width and paragraph spacing. |
-| Delivery | 51. Review Reply-To and received Cc. 52. Attach file snapshots and check names and sizes. 53. Cancel before SMTP with Undo send. 54. Choose a delay or send immediately after review. 55. Opt in to browser access renewal during a session. |
+| Delivery | 51. Review Reply-To and received Cc. 52. Attach file snapshots and check names and sizes. 53. Cancel before SMTP with Undo send. 54. Choose a delay or send immediately after review. 55. Opt in to browser access renewal during a session and optionally remember eligible sign-ins on Windows. |
 | People and setup | 56. Save and edit local contacts. 57. Search and favorite contacts. 58. Select a saved address when writing to someone. 59. Load an Entra desktop manifest. 60. Switch between four reading layouts. |
 
 The [account guide](providers.md) explains Google Desktop JSON import and reconnecting with a remembered public client ID. The [user guide](guide.md) covers the inbox timer, search scope, draft and quotation limits.

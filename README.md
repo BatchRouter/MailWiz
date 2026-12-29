@@ -4,7 +4,7 @@
 
 ## Install
 
-**Windows, macOS and Linux · 0.1.4 developer preview**
+**Windows, macOS and Linux · 0.1.5 developer preview**
 
 From a source checkout with [Rust and the desktop build tools](#build) installed, open PowerShell or a terminal and run the sample inbox.
 
@@ -12,11 +12,11 @@ From a source checkout with [Rust and the desktop build tools](#build) installed
 cargo run --locked -- --demo
 ```
 
-[BatchRouter](https://batchrouter.com) develops MailWiz in Rust. The demo uses sample messages and an in-memory profile. Keep your original messages and calendar files. For the first connection, use a test account. **On macOS and Linux, local changes last for this session.** Windows protects the saved profile using the current user’s Data Protection API (DPAPI). Enter account credentials again each session.
+[BatchRouter](https://batchrouter.com) develops MailWiz in Rust. The demo uses sample messages and an in-memory profile. Keep your original messages and calendar files. For the first connection, use a test account. **On macOS and Linux, local changes last for this session.** Windows protects the saved profile using the current user’s Data Protection API (DPAPI). Sign in each session by default. Windows users can opt into [saved sign-in](docs/providers.md#remember-a-sign-in-on-windows) after connecting.
 
 ### Preview downloads
 
-The [0.1.4 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.1.4) is the publication point for the files below. Check the file against the release’s SHA256SUMS before opening it. The preview ships without publisher signing or Apple notarization. Your system may ask you to verify the source.
+The [0.1.5 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.1.5) is the publication point for the files below. Check the file against the release’s SHA256SUMS before opening it. The preview ships without publisher signing or Apple notarization. Your system may ask you to verify the source.
 
 <a id="downloads"></a>
 
@@ -25,14 +25,14 @@ The [0.1.4 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.
 
 | System | Installer | Without installing |
 | --- | --- | --- |
-| Every system, with [ExeWiz](https://github.com/BatchRouter/ExeWiz) | [MailWiz-Setup.ewz](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/MailWiz-Setup.ewz) |  |
-| Windows x64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-windows-x64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/MailWiz-windows-x64.zip) |
-| Windows ARM64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-windows-arm64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/MailWiz-windows-arm64.zip) |
-| macOS 11 or later | [Disk image](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-macos-universal.dmg), [Package](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-macos-universal.pkg) | [Apple silicon](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/MailWiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/MailWiz-macos-intel.tar.gz) |
-| Linux x64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-linux-x64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-linux-x64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-linux-x64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/MailWiz-linux-x64.tar.gz) |
-| Linux ARM64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-linux-arm64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-linux-arm64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/mailwiz-linux-arm64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/MailWiz-linux-arm64.tar.gz) |
+| Every system, with [ExeWiz](https://github.com/BatchRouter/ExeWiz) | [MailWiz-Setup.ewz](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/MailWiz-Setup.ewz) |  |
+| Windows x64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-windows-x64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/MailWiz-windows-x64.zip) |
+| Windows ARM64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-windows-arm64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/MailWiz-windows-arm64.zip) |
+| macOS 11 or later | [Disk image](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-macos-universal.dmg), [Package](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-macos-universal.pkg) | [Apple silicon](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/MailWiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/MailWiz-macos-intel.tar.gz) |
+| Linux x64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-linux-x64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-linux-x64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-linux-x64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/MailWiz-linux-x64.tar.gz) |
+| Linux ARM64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-linux-arm64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-linux-arm64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/mailwiz-linux-arm64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/MailWiz-linux-arm64.tar.gz) |
 
-Also in the release: [install.sh](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/install.sh), [install.ps1](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/install.ps1), [SHA256SUMS](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.4/SHA256SUMS).
+Also in the release: [install.sh](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/install.sh), [install.ps1](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/install.ps1), [SHA256SUMS](https://github.com/BatchRouter/MailWiz/releases/download/v0.1.5/SHA256SUMS).
 
 </details>
 
@@ -46,7 +46,7 @@ To verify a portable download, open the folder containing it and run the matchin
 
 For a portable build, extract the archive and run `mailwiz.exe` on Windows or `./mailwiz` on Linux. On macOS, use the app bundle matching your processor. Pass `--demo` from a terminal for sample messages or `--self-check` for a local diagnostic.
 
-[User guide](docs/guide.md) · [Sign-in](docs/providers.md) · [Calendar](docs/calendar.md) · [Reader](docs/reader.md) · [Preview notes](docs/releases/0.1.4.md) · [Report an issue](https://github.com/BatchRouter/MailWiz/issues)
+[User guide](docs/guide.md) · [Sign-in](docs/providers.md) · [Calendar](docs/calendar.md) · [Reader](docs/reader.md) · [Preview notes](docs/releases/0.1.5.md) · [Report an issue](https://github.com/BatchRouter/MailWiz/issues)
 
 ![MailWiz displaying the synthetic inbox in demo mode](assets/inbox.png)
 
@@ -61,7 +61,7 @@ For a portable build, extract the archive and run `mailwiz.exe` on Windows or `.
 
 - **Read offline.** Open `.eml`, Apple Mail `.emlx` and mboxrd files up to 4 MiB each. MailWiz decodes common MIME parts, text encodings and HTML-only messages. HTML appears as readable text. Convert Outlook PST, OST and MSG files to individual MIME messages before importing. [Format guide](docs/reader.md)
 - **Find a conversation.** Search across accounts with `from:`, `subject:`, `is:unread`, `is:starred` and `has:attachment`. Combine terms or prefix one with `-` to exclude it. Try `is:unread -has:attachment`.
-- **Connect accounts.** Type your address for a provider suggestion. Check up to 25 recent Inbox entries per account over TLS, manually or at a chosen interval. MailWiz keeps organization changes local. Your server’s read flags and folders stay separate. Review plain-text messages before sending via SMTP. [Recover an interrupted send](docs/guide.md#if-sending-stops). Google and Microsoft browser sign-in require a registered desktop application and provider permission in this preview. Import a Google Desktop JSON file or a Microsoft Entra manifest, or enter a public client ID. Reconnect remembers the ID after a successful sign-in. Optional browser access renewal lasts only while MailWiz is running. [Provider setup](docs/providers.md) · [Mail transport](docs/delivery.md)
+- **Connect accounts.** Type your address for a provider suggestion. Check up to 25 recent Inbox entries per account over TLS, manually or at a chosen interval. MailWiz keeps organization changes local. Your server’s read flags and folders stay separate. Review plain-text messages before sending via SMTP. [Recover an interrupted send](docs/guide.md#if-sending-stops). Google and Microsoft browser sign-in require a registered desktop application and provider permission in this preview. Import a Google Desktop JSON file or a Microsoft Entra manifest, or enter a public client ID. Reconnect remembers the ID after a successful sign-in. Choose session renewal for a long workday. Windows users can separately confirm **Remember on this PC** to reconnect later from Accounts. [Provider setup](docs/providers.md) · [Mail transport](docs/delivery.md)
 - **Review a reply.** Check Reply-To and Cc in the reader. Review recipients and any files you attach. Cancel within ten seconds by default with **Undo send** or **Esc**. Change the delay under **Sending options**.
 - **Keep a local address book.** Open [People](docs/people.md) to add contacts, mark favorites or write to someone. Start typing a saved name in To, Cc or Bcc and check the full email address before choosing it.
 - **Plan a day.**** Create timed and all-day events. Import single events from invitations or iCalendar files and export the local calendar. Export recurring series as individual events before import. [Calendar guide](docs/calendar.md)
