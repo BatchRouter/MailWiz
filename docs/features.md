@@ -1,0 +1,18 @@
+# MailWiz 0.1.0 feature inventory
+
+These are the controls and behaviors present in the preview. [Research candidates](research.md) include additional ideas that have not shipped. Try the sample mailbox with `mailwiz --demo`. Sign-in and submission are disabled in demo mode.
+
+| Area | Five things to try |
+| --- | --- |
+| Accounts | 1. Add multiple accounts. 2. Open the unified inbox. 3. Filter to an account. 4. Sign out while retaining local mail. 5. Forget a server profile. |
+| Connection | 6. Choose one of five provider presets. 7. Configure a custom TLS host. 8. Use a provider app password. 9. Use browser OAuth with a registered Google or Microsoft desktop client. 10. Refresh the latest 25 messages without setting the server read flag. |
+| Files | 11. Open EML. 12. Read Apple EMLX. 13. Import an mbox batch. 14. Drop a file on the window. 15. Open a file by command line. |
+| Reading | 16. Prefer plain MIME text. 17. Read HTML as static text. 18. Inspect attachment metadata. 19. Find a phrase within the message. 20. Copy a message or its sender. |
+| Organizing | 21. Toggle read state. 22. Star a message. 23. Snooze for a day. 24. Archive and restore. 25. Move a local copy to trash and recover it. |
+| Search | 26. Search sender, recipient and subject. 27. Exclude terms. 28. Filter by date range. 29. Assign and search a label. 30. Save and reuse a search. |
+| Filters | 31. Show unread only. 32. Find invitations. 33. Show attachments only. 34. Reverse message order. 35. Search archived and current mail together. |
+| Writing | 36. Reopen a draft. 37. Reply with a quotation. 38. Forward text. 39. Choose a sending identity and enter To, Cc and Bcc recipients. 40. Edit and insert a signature. |
+| Calendar | 41. Browse months. 42. Add local events. 43. Import an invitation. 44. Export a calendar. 45. Remove events. |
+| Appearance | 46. Choose a theme and accent. 47. Switch between English and Swedish. 48. Change row density and preview text. 49. Toggle the sidebar and reading pane. 50. Adjust text size, reader width and paragraph spacing. |
+
+The reader runs in a capability-free WebAssembly guest. Attachment handling is metadata-only. No original MIME archive, live tracking images, two-way folder synchronization or calendar server is provided. MailWiz preserves local changes on Windows. The other desktop builds currently use a temporary session. See [the guide](guide.md) for precise limits.

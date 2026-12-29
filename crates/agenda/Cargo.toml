@@ -1,0 +1,24 @@
+[package]
+name = "mailwiz-agenda"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Local calendar and inert iCalendar import for MailWiz"
+
+[workspace]
+
+[dependencies]
+chrono = { version = "0.4.45", features = ["serde"] }
+chrono-tz = "0.10.4"
+egui = { version = "=0.34.3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+wiz-ui = { git = "https://github.com/BatchRouter/DesignWiz.git", rev = "b06f703e614d0c22d9ce2803d550a06e2d779ea9" }
+
+[dev-dependencies]
+serde_json = "1"
+egui = { version = "=0.34.3", default-features = false, features = ["default_fonts"] }
+
+[profile.dev]
+debug = 0

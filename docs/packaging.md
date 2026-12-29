@@ -1,0 +1,48 @@
+# Building a MailWiz preview
+
+MailWiz uses [BuildWiz 1.8.2](https://github.com/BatchRouter/BuildWiz/tree/v1.8.2). The workflow and the build scripts share one commit. Keep the application ID, Windows upgrade GUID and ExeWiz identity in [app.toml](../packaging/app.toml) stable across updates.
+
+## Check the source
+
+Run these commands from the MailWiz repository with Python 3.12+, Node, Rust and a checkout of the BuildWiz tag. In PowerShell, set `$env:BUILDWIZ` to the absolute path of that checkout's `scripts` directory. On Unix, use `export BUILDWIZ=/path/to/BuildWiz/scripts`. Use the Rust release pinned by BuildWiz for the host.
+
+```sh
+python3 -B scripts/pack-test.py
+python3 -B scripts/pack-audit.py
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+The first command simulates Windows dropping empty environment values between BuildWiz and the app’s Python helper. It checks the preview inventory, both download tables and the six native entry points using temporary archive fixtures. To exercise the Windows x64 package layout with [ExeWiz 0.5.5](https://github.com/BatchRouter/ExeWiz/releases/tag/v0.5.5) on the PATH, run the following command with a local Windows x64 build. It packs a temporary package, verifies it and extracts it without starting the app.
+
+```powershell
+python -B scripts/pack-test.py --windows-fixture target/release/mailwiz.exe
+```
+
+The release workflow runs the individual test suites of `crates/agenda`, `crates/delivery`, `crates/signin` and `crates/reader` with their lockfiles. It verifies the SHA-256 of the bundled WebAssembly module, exercises its imports, exports and message tests, builds the decoder again from its source and runs the same ABI checks against that build. The host tests also run against the rebuilt decoder using the debug-only `MAILWIZ_READER_WASM` override. The pinned release binary always embeds the checked-in module. These checks cover behavior on the test inputs. Reproducible byte-for-byte builds across different host toolchains require a separate comparison.
+
+The guest build uses Rust 1.100.1, the separate guest lockfile and the following remapping flags to keep local home paths out of public packages. Set these flags for the WebAssembly command alone. See the [CI recipe](../.github/workflows/build.yml) for the complete check.
+
+```bash
+rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s\037%s' \
+  "--remap-path-prefix=$PWD=/mailwiz" \
+  "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
+  "--remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup")" \
+  cargo +1.100.1 build --locked --release --manifest-path crates/reader/Cargo.toml --target wasm32-unknown-unknown --target-dir target/reader-ci
+node crates/reader/tests/abi.mjs target/reader-ci/wasm32-unknown-unknown/release/mailwiz_reader.wasm
+```
+
+## Verify the packages
+
+BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.1.0` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
+
+The custom build commands in [pack.py](../scripts/pack.py) call the pinned BuildWiz packaging, window and installation checks. Before reading feature flags, the helper restores any missing empty settings from BuildWiz’s generated application environment. It preserves explicit feature selections. Its notice step merges the locked native and embedded WebAssembly dependencies, including a separate Rust 1.100.1 guest attribution. The in-tree agenda, delivery and sign-in crates share the root Apache-2.0 license. An unexpected local dependency stops the build. Cargo registry packages and the pinned CoreWiz and DesignWiz libraries go through the standard notice checks. [Supplemental texts](../packaging/third-party/sources.json) come from the revisions in Cargo's source archives for wasmi and wasm-tools. Recheck both the native and guest lockfiles when dependencies change. The Mac icon can be regenerated with `python3 scripts/pack-icons.py` and Pillow.
+
+## Preview checklist
+
+1. Confirm `Cargo.toml`, the root lock and the release notes agree. Run `python3 "$BUILDWIZ/app.py" downloads` and use the exact output in README and the release notes. The preview uses version-specific links.
+2. Run the workflow manually or on a pull request. Confirm all required and optional platform checks passed. The final job verifies all six target payloads with the SHA-256-pinned ExeWiz 0.5.5 kit. BuildWiz packages them into `MailWiz-Setup.ewz` and publishes 22 files including the checksum inventory and two install scripts.
+3. Promote the reviewed source through dev and main. Only a tag matching the tested version on main can publish a preview. The release requires a successful workflow with exactly the same Git tree.
+4. After publication, confirm the preview flag and tag commit. Download the files anonymously. Check each GitHub digest and verify the checksum manifest. Run `ewiz inspect MailWiz-Setup.ewz` and `ewiz test MailWiz-Setup.ewz --json` on those bytes. The preview includes no publisher signature. These checks verify integrity, package layout and extraction. Test actual mailbox access separately with a disposable account.

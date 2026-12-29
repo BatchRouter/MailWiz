@@ -1,0 +1,58 @@
+# MailWiz reader
+
+The app sends one message or mailbox to a disposable WebAssembly instance. The module has no imports. It receives the selected bytes and produces a text preview, attachment metadata and a calendar candidate. The host should bound memory, stack, execution fuel, input and output, validate the guest response, and discard the instance after every success, error or trap. An over-budget message can fail before the guest returns JSON. Never retry by parsing untrusted mail with the native test library.
+
+## Reading policy
+
+* Prefer the text alternative of a MIME message. Decode base64, quoted-printable, RFC 2047 encoded headers, MIME filename parameters and common legacy character sets. A single import accepts one RFC 5322 message (.eml), an Apple Mail message (.emlx) or an mboxrd mailbox beginning with a From separator. Apple Mail imports use the declared byte count and skip the following property list entirely. Truncated length-prefixed messages, PST/OST archive magic bytes and compound document signatures produce explicit errors. Each accepted message must contain at least one recognized header and a well-formed header block. Mailboxes use the qmail convention for quoted From lines. Split large archives before import. Other archive variants such as mboxcl with unquoted body separators can split incorrectly.
+* Reduce HTML to inert Unicode text, preserving paragraphs, headings, lists, table separators, preformatted text, entities and image descriptions. A tokenizer extracts these details without a DOM, a JavaScript engine, CSS layout or a resource loader. Remote pixels, local file references and embedded media never load. Scripts, styles and common explicitly hidden content are suppressed. Malformed markup and CSS-only visibility rules can alter which words appear. Treat every displayed string as an unverified claim by the sender.
+* A web or email link may show its literal destination beside its label. Unsafe or unsupported schemes receive an omission marker. Use a plain text label for this output. Avoid hyperlink detection, auto-navigation or trusting visible domains. Sender-controlled Unicode, redirects, deceptive labels and lookalike domains still require review.
+* Each attachment is represented by its display name, declared MIME type and decoded size in bytes. Treat these values as untrusted metadata. Use a separate policy to handle any future file saving or opening. The decoder returns zero attachment bytes for ordinary file parts. The first recognized iCalendar part in the outer message can separately provide text for review. Calendar data can contain untrusted controls, URLs and event instructions. Never fetch, subscribe, insert or reply automatically. The attachment list can include nested message files. Nested messages never contribute calendar actions.
+* Header, address and filename display strings are bounded and directional overrides are removed. A sender's name, address, date and Message-ID provide display metadata. They cannot establish provenance, account ownership or sender authentication. Encrypted bodies require a separate decryption workflow. The reader performs no signature verification. Native proprietary archives such as PST, MSG and TNEF require external conversion to MIME mail for this preview.
+
+## Interface
+
+Build the isolated package from the MailWiz root. Keep its independent lockfile under version control. The desktop runtime needs the compiled module in its build process.
+
+~~~sh
+rustup target add wasm32-unknown-unknown
+CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s\037%s' \
+  "--remap-path-prefix=$PWD=/mailwiz" \
+  "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
+  "--remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup")" \
+cargo build --manifest-path crates/reader/Cargo.toml --release --locked --target wasm32-unknown-unknown
+cargo test --manifest-path crates/reader/Cargo.toml --locked
+cargo clippy --manifest-path crates/reader/Cargo.toml --locked --all-targets -- -D warnings
+node crates/reader/tests/abi.mjs crates/reader/target/wasm32-unknown-unknown/release/mailwiz_reader.wasm
+~~~
+
+When CARGO_TARGET_DIR is set, pass the path under that directory instead. The synthetic tests use reserved example addresses. Before updating the bundled module and SHA-256 digest, remap workspace, Cargo and Rustup paths as shown above. The Node smoke check verifies the absence of local source paths, zero host imports, an exact export list and the wire format against the built module.
+
+The guest exports memory and two functions. Call allocate(len) once, write the raw bytes to the returned u32 pointer, then call decode(ptr, len) with that exact pair. It returns a u64 with the result pointer in bits 63 through 32 and length in bits 31 through 0. Read from the current memory after the call, accounting for growth. Zero means an invalid allocation or buffer. The result is a UTF-8 JSON string for a rejected import or an array of records on success.
+
+~~~json
+[{
+  "subject":"Meeting", "from":"Ada <ada@example.test>", "to":"team@example.test",
+  "date":"1997-11-21T09:55:06-06:00", "body":"Please review.", "html":false,
+  "attachments":[{"name":"report.pdf","mime":"application/pdf","size":615}],
+  "calendar":"", "id":"a@example.test"
+}]
+~~~
+
+The html flag means the preview came from HTML. Both paths yield plain text. The calendar field contains decoded iCalendar text or an empty string. Dates are RFC 3339 when parseable. Missing fields are empty. The instance must be discarded after copying the response. The native rlib is available for tests only.
+
+| Boundary | Limit |
+| --- | ---: |
+| Input | 4 MiB including the Apple Mail wrapper |
+| Output including JSON escaping | 6 MiB |
+| Records per import | 256 |
+| MIME parts per message | 256 |
+| MIME nesting and transfer-encoded nested messages | 16 and 3 |
+| Header block, fields and parsed values | 128 KiB, 2048 and 4096 |
+| Attachments per message | 128 |
+| Calendar transfer-decoded bytes | 256 KiB |
+| HTML tokens and hidden nesting | 120,000 and 96 |
+
+## Standards and references
+
+The guest uses the typed MIME, mbox and charset APIs in [mail-parser](https://github.com/stalwartlabs/mail-parser) and the tokenizer in [html5gum](https://github.com/untitaker/html5gum). The parser recovers some damaged messages. For multipart alternatives, legacy headers and file metadata, see [RFC 2046](https://www.rfc-editor.org/rfc/rfc2046), [RFC 2047](https://www.rfc-editor.org/rfc/rfc2047) and [RFC 2183](https://www.rfc-editor.org/rfc/rfc2183). Mailbox dialects and calendar conventions are described in [RFC 4155](https://www.rfc-editor.org/rfc/rfc4155) and [RFC 6047](https://www.rfc-editor.org/rfc/rfc6047). Remote resources can reveal message opens, timing and network information. [Thunderbird guidance](https://support.mozilla.org/en-US/kb/remote-content-in-messages)
