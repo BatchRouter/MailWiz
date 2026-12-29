@@ -124,6 +124,17 @@ impl<'a> Registration<'a> {
     }
 }
 
+/// Validate the session fields locally without opening a browser or contacting a provider.
+/// This uses exactly the same validation as the worker-side exchange.
+pub fn validate(
+    microsoft: bool,
+    email: &str,
+    client_id: &str,
+    google_secret: &str,
+) -> Result<(), String> {
+    Registration::new(microsoft, email, client_id, google_secret).map(|_| ())
+}
+
 /// Blocking operation for a background worker. Opens the default browser and returns an
 /// access token for a fixed provider's XOAUTH2 mail endpoints. The caller owns the session.
 pub fn authorize(

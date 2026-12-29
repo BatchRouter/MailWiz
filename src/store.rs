@@ -240,6 +240,281 @@ fn protect(_data: &mut [u8], _encrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sandbox::Attachment;
+
+    const CAPACITY: usize = 2_500;
+    const WORK: &str = "work@example.invalid";
+
+    // Message numbers determine the expected matches independently of the index and query parser.
+    fn letter(n: usize) -> Item {
+        let work = n.is_multiple_of(2);
+        let account = if work { WORK } else { "home@example.invalid" };
+        let mut data = Letter {
+            id: format!("message-{n}@example.invalid"),
+            date: format!("2026-03-{:02}T08:30:00+01:00", n % 28 + 1),
+            from: if n.is_multiple_of(3) {
+                "Åsa Berg <asa@example.invalid>"
+            } else {
+                "Logistics <shipping@example.invalid>"
+            }
+            .into(),
+            to: if work {
+                "Team <team@example.invalid>"
+            } else {
+                account
+            }
+            .into(),
+            subject: format!(
+                "{} · #{n:04}",
+                if work {
+                    "Quarterly report"
+                } else {
+                    "Weekend trip"
+                }
+            ),
+            body: format!(
+                "Hi,\n\nPlease check the schedule for project MW-{n:04}.\n\n{}\n\nThanks,\nThe team",
+                if n.is_multiple_of(4) {
+                    "Meet at Öresund."
+                } else {
+                    "Call from the office."
+                }
+            ),
+            ..Default::default()
+        };
+        if n.is_multiple_of(5) {
+            data.attachments.push(Attachment {
+                name: format!("Budget-{n:04}.pdf"),
+                mime: "application/pdf".into(),
+                size: 12_345,
+            });
+        }
+        if n.is_multiple_of(7) {
+            data.calendar = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n".into();
+        }
+        let mut item = Item::new(data, account);
+        item.read = n.is_multiple_of(3);
+        item.starred = n.is_multiple_of(11);
+        if n.is_multiple_of(13) {
+            item.tag = "Påminnelse".into();
+        }
+        item
+    }
+
+    fn mailbox() -> Profile {
+        let mut profile = Profile::default();
+        let count = profile.insert((0..CAPACITY).map(letter).collect()).unwrap();
+        assert_eq!(count, CAPACITY);
+        profile
+    }
+
+    type SearchCase = (&'static str, fn(usize) -> bool);
+    const QUERIES: &[SearchCase] = &[
+        ("", |_| true),
+        ("from:å", |n| n.is_multiple_of(3)),
+        ("from:åsa", |n| n.is_multiple_of(3)),
+        ("from:åsa is:read", |n| n.is_multiple_of(3)),
+        ("from:åsa is:unread", |_| false),
+        ("is:starred -is:read", |n| {
+            n.is_multiple_of(11) && !n.is_multiple_of(3)
+        }),
+        ("to:team subject:quarter", |n| n.is_multiple_of(2)),
+        ("after:2026-03-07 before:2026-03-16", |n| {
+            (8..16).contains(&(n % 28 + 1))
+        }),
+        ("before:2026-03-01", |_| false),
+        ("tag:påminnelse", |n| n.is_multiple_of(13)),
+        ("öresund", |n| n.is_multiple_of(4)),
+        ("öresund -has:attachment", |n| {
+            n.is_multiple_of(4) && !n.is_multiple_of(5)
+        }),
+        ("has:invite has:attachment", |n| n.is_multiple_of(35)),
+        ("budget-0020.pdf", |n| n == 20),
+        ("work@example.invalid", |n| n.is_multiple_of(2)),
+        ("mw-24", |n| n >= 2400),
+        ("mw-249", |n| n >= 2490),
+        ("mw-2499", |n| n == 2499),
+        ("mw-249", |n| n >= 2490),
+        ("no-hit@example.invalid", |_| false),
+    ];
+
+    fn search(profile: &Profile, query: &str) -> Vec<usize> {
+        profile
+            .mail
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| m.matches(query).then_some(i))
+            .collect()
+    }
+
+    #[test]
+    fn search_full_mailbox_against_reference() {
+        let profile = mailbox();
+        for &(query, expected) in QUERIES {
+            let reference = (0..CAPACITY).filter(|&n| expected(n)).collect::<Vec<_>>();
+            assert_eq!(search(&profile, query), reference, "search {query:?}");
+        }
+    }
+
+    #[test]
+    fn insertion_at_capacity_is_atomic_after_deduplication() {
+        let mut profile = mailbox();
+        let mut existing = profile.mail.pop().unwrap();
+        let before = serde_json::to_vec(&profile.mail).unwrap();
+        assert!(
+            profile
+                .insert(vec![existing.clone(), letter(CAPACITY)])
+                .is_err()
+        );
+        assert_eq!(serde_json::to_vec(&profile.mail).unwrap(), before);
+        assert!(profile.mail.iter().all(|m| m.matches("schedule")));
+        assert_eq!(
+            profile
+                .insert(vec![existing.clone(), existing.clone()])
+                .unwrap(),
+            1
+        );
+        assert_eq!(profile.mail.len(), CAPACITY);
+        existing.starred = !existing.starred;
+        assert_eq!(profile.insert(vec![existing.clone()]).unwrap(), 0);
+        assert_ne!(profile.mail[0].starred, existing.starred);
+        assert!(profile.insert(vec![existing, letter(CAPACITY)]).is_err());
+        assert_eq!(profile.mail.len(), CAPACITY);
+        assert!(profile.mail[0].matches("mw-2499"));
+    }
+
+    #[test]
+    fn decoded_byte_budget_rejects_the_whole_batch() {
+        let mut profile = Profile::default();
+        let keep = letter(1);
+        let next = letter(2);
+        let mut large = letter(7);
+        // Model a nearly full search cache without decoding a 32 MiB fixture.
+        let remaining = 32 * 1024 * 1024 - keep.index.len() - large.data.calendar.len();
+        large.index = "x".repeat(remaining);
+        profile.insert(vec![keep.clone()]).unwrap();
+        assert!(profile.insert(vec![next.clone(), large.clone()]).is_err());
+        assert_eq!(profile.mail.len(), 1);
+        assert_eq!(profile.mail[0].key, keep.key);
+        assert_eq!(profile.mail[0].index, keep.index);
+        assert_eq!(profile.insert(vec![large]).unwrap(), 1);
+        assert!(profile.insert(vec![next]).is_err());
+        assert_eq!(profile.mail.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "Optional timing sample. Run with --release --ignored --nocapture"]
+    fn search_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let profile = mailbox();
+        let references = QUERIES
+            .iter()
+            .map(|&(_, expected)| (0..CAPACITY).filter(|&n| expected(n)).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let mut timings = Vec::with_capacity(100);
+        for i in 0..100 {
+            let case = i % QUERIES.len();
+            let query = QUERIES[case].0;
+            let start = Instant::now();
+            let hits = search(black_box(&profile), black_box(query));
+            timings.push(start.elapsed());
+            assert_eq!(hits, references[case], "search {query:?}");
+        }
+        timings.sort_unstable();
+        eprintln!(
+            "{} messages, {} search scans, median {:?}, p95 {:?}, worst {:?}",
+            CAPACITY,
+            timings.len(),
+            (timings[49] + timings[50]) / 2,
+            timings[94],
+            timings[99]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn profile_roundtrip_lock_reindex_and_recovery() -> Result<()> {
+        use crate::appearance::{Accent, Theme};
+        use std::fs;
+
+        struct TestDir(PathBuf);
+        impl Drop for TestDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        // create_dir fails on a collision. Only a newly created test folder gets a guard.
+        let dir = std::env::temp_dir().join(format!("mailwiz-store-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let dir = TestDir(dir);
+        let path = dir.0.join("mailbox.v1");
+        let writer = lock(&path)?;
+        assert!(lock(&path).is_err());
+        let mut p = Profile::load(&path)?;
+        assert!(p.mail.is_empty());
+        p.appearance.theme = Theme::Dark;
+        p.appearance.accent = Accent::Iris;
+        p.appearance.sv = true;
+        p.appearance.body_size = 900.;
+        p.accounts.push(Account {
+            email: WORK.into(),
+            imap_host: "imap.example.invalid".into(),
+            smtp_host: "smtp.example.invalid".into(),
+            ..Default::default()
+        });
+        p.signature = "Synthetic signature".into();
+        p.saved = vec!["from:åsa is:starred".into()];
+        p.draft = Draft {
+            from: WORK.into(),
+            to: "team@example.invalid".into(),
+            cc: "copy@example.invalid".into(),
+            bcc: "private@example.invalid".into(),
+            subject: "Till mötet".into(),
+            body: "Synthetic draft line\n議事録".into(),
+        };
+        p.insert(vec![letter(0), letter(1)])?;
+        let key = p.mail[0].key.clone();
+        let index = std::mem::replace(&mut p.mail[0].index, "stale-index".into());
+        p.save(&path)?;
+        let original = fs::read(&path)?;
+        assert!(
+            !original
+                .windows(p.signature.len())
+                .any(|w| w == p.signature.as_bytes())
+        );
+        drop(writer);
+
+        let _reopened = lock(&path)?;
+        let mut restored = Profile::load(&path)?;
+        p.appearance.normalize();
+        assert_eq!(restored.appearance, p.appearance);
+        assert!(restored.draft == p.draft);
+        assert_eq!(restored.accounts[0].email, WORK);
+        assert_eq!(restored.accounts[0].imap_host, "imap.example.invalid");
+        assert_eq!(restored.signature, p.signature);
+        assert_eq!(restored.saved, p.saved);
+        assert_eq!(restored.mail.len(), 2);
+        assert_eq!(restored.mail[0].key, key);
+        assert_eq!(restored.mail[0].index, index);
+        assert_eq!(search(&restored, "öresund budget-0000.pdf"), [0]);
+        assert_eq!(search(&restored, &p.saved[0]), [0]);
+
+        let mut damaged = original.clone();
+        let middle = damaged.len() / 2;
+        damaged[middle] ^= 1;
+        fs::write(&path, &damaged)?;
+        assert!(Profile::load(&path).is_err());
+        assert_eq!(fs::read(&path)?, damaged);
+        fs::write(&path, original)?;
+        assert!(Profile::load(&path)?.draft == p.draft);
+
+        restored.draft.subject = "Updated after recovery".into();
+        restored.save(&path)?;
+        assert!(Profile::load(&path)?.draft == restored.draft);
+        Ok(())
+    }
+
     #[test]
     fn filters_and_accounts() {
         let d = Letter {

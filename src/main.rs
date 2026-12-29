@@ -7,6 +7,7 @@ mod demo;
 mod forms;
 mod jobs;
 mod read;
+mod refresh;
 mod sandbox;
 mod store;
 mod ui;
@@ -93,6 +94,7 @@ struct Desk {
     selected: Option<usize>,
     full: bool,
     job: Option<Job>,
+    refresh: Option<refresh::Refresh>,
     notice: String,
     dirty: Option<Instant>,
     save_error: bool,
@@ -154,6 +156,7 @@ impl Desk {
             selected,
             full: false,
             job: None,
+            refresh: None,
             notice: String::new(),
             dirty: None,
             save_error: false,
@@ -274,31 +277,6 @@ impl Desk {
             self.open(ctx, path)
         }
     }
-    fn sync(&mut self, ctx: &egui::Context) {
-        if self.job.is_some() {
-            return;
-        }
-        let a = match &self.account {
-            Some(id) if id.is_empty() => {
-                self.choose(ctx);
-                return;
-            }
-            Some(id) => self.p.accounts.iter().find(|a| &a.email == id),
-            None if self.p.accounts.len() == 1 => self.p.accounts.first(),
-            None => None,
-        }
-        .cloned();
-        if let Some(account) = a
-            && let Some(secret) = self.sessions.get(&account.email).cloned()
-        {
-            self.job = Some(Job::start(ctx, "Checking inbox…", move || {
-                jobs::sync(account, secret)
-            }));
-        } else {
-            self.go(View::Accounts);
-            self.notice = "Sign in to check an inbox.".into();
-        }
-    }
     fn import(&mut self, ics: &str) {
         match self.p.agenda.import_localized(ics, self.p.appearance.sv) {
             Ok(n) => {
@@ -320,6 +298,10 @@ impl Desk {
             Err(_) => Err("Task stopped unexpectedly".into()),
         };
         self.job = None;
+        if let Some(plan) = self.refresh.take() {
+            self.refreshed(ctx, plan, result);
+            return;
+        }
         match result {
             Err(e) => self.notice = e,
             Ok(Change::Mail(batch, skipped)) => {

@@ -14,7 +14,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The first command checks the preview inventory, both download tables and the six native entry points using temporary archive fixtures. To exercise the Windows x64 package layout with [ExeWiz 0.5.5](https://github.com/BatchRouter/ExeWiz/releases/tag/v0.5.5) on the PATH, run the following command with a local Windows x64 build. It packs a temporary package, verifies it and extracts it without starting the app.
+The first command simulates Windows dropping empty environment values between BuildWiz and the app’s Python helper. It checks the preview inventory, both download tables and the six native entry points using temporary archive fixtures. To exercise the Windows x64 package layout with [ExeWiz 0.5.5](https://github.com/BatchRouter/ExeWiz/releases/tag/v0.5.5) on the PATH, run the following command with a local Windows x64 build. It packs a temporary package, verifies it and extracts it without starting the app.
 
 ```powershell
 python -B scripts/pack-test.py --windows-fixture target/release/mailwiz.exe
@@ -38,7 +38,7 @@ node crates/reader/tests/abi.mjs target/reader-ci/wasm32-unknown-unknown/release
 
 BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.1.0` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
 
-The custom build commands in [pack.py](../scripts/pack.py) call the pinned BuildWiz packaging, window and installation checks. The extra step merges the locked native and embedded WebAssembly dependency notices. The in-tree agenda, delivery and sign-in crates share the root Apache-2.0 license. An unexpected local dependency stops the build. Cargo registry packages and the pinned CoreWiz and DesignWiz libraries go through the standard notice checks. [Supplemental texts](../packaging/third-party/sources.json) come from the revisions in Cargo's source archives for wasmi and wasm-tools. Recheck both the native and guest lockfiles when dependencies change. The Mac icon can be regenerated with `python3 scripts/pack-icons.py` and Pillow.
+The custom build commands in [pack.py](../scripts/pack.py) call the pinned BuildWiz packaging, window and installation checks. Before reading feature flags, the helper restores any missing empty settings from BuildWiz’s generated application environment. It preserves explicit feature selections. Its notice step merges the locked native and embedded WebAssembly dependencies, including a separate Rust 1.100.1 guest attribution. The in-tree agenda, delivery and sign-in crates share the root Apache-2.0 license. An unexpected local dependency stops the build. Cargo registry packages and the pinned CoreWiz and DesignWiz libraries go through the standard notice checks. [Supplemental texts](../packaging/third-party/sources.json) come from the revisions in Cargo's source archives for wasmi and wasm-tools. Recheck both the native and guest lockfiles when dependencies change. The Mac icon can be regenerated with `python3 scripts/pack-icons.py` and Pillow.
 
 ## Preview checklist
 

@@ -40,7 +40,12 @@ def documents(notices, target, folder, offline=False):
     for package in [*external(desktop), *external(reader)]:
         packages[package["id"]] = package
     text = notices.render(target, list(packages.values()))
-    line = "Includes the dependencies of the bundled mailwiz-reader (wasm32-unknown-unknown)."
+    line = """Includes the dependencies of the bundled mailwiz-reader (wasm32-unknown-unknown).
+Reader Rust Standard Library 1.100.1
+  Copyright The Rust Project Developers and contributors.
+  Apache-2.0 OR MIT, with exceptions described by the Rust Project.
+  Source notice: https://github.com/rust-lang/rust/blob/1.100.1/COPYRIGHT
+  Release manifest: https://static.rust-lang.org/dist/channel-rust-1.100.1.toml"""
     (folder / "THIRD-PARTY-NOTICES.txt").write_text(
         f"{line}\n\n{text}", encoding="utf-8", newline="\n"
     )
@@ -50,13 +55,21 @@ def documents(notices, target, folder, offline=False):
         shutil.copyfile(ROOT / name, folder / name)
 
 
+def restore_empty_settings(app, config):
+    """The Windows child process can lose empty variables across the command boundary."""
+    for name, value in app.environment(config, app.version()).items():
+        if not value:
+            os.environ.setdefault(name, "")
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.environ["BUILDWIZ"])
     import app
-    import notices
 
     config = app.settings()
+    restore_empty_settings(app, config)
+    import notices
     # Delegate packaging and install checks to the standard single-app path.
     standard = {k: v for k, v in config.items() if not k.startswith("own.")}
     if sys.argv[1:] == ["test"]:

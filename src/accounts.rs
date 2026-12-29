@@ -81,7 +81,8 @@ impl Login {
     fn choose(&mut self, provider: usize) {
         *self = Self {
             provider,
-            browser: matches!(provider, GOOGLE | MICROSOFT),
+            browser: provider == MICROSOFT
+                || (provider == GOOGLE && mailwiz_signin::configured(false)),
             ..Default::default()
         };
     }
@@ -104,7 +105,7 @@ impl Login {
         self.client_secret = Secret::default();
     }
 
-    fn ready_account(&self) -> Result<Account, String> {
+    fn ready_account_with_password(&self, password: &str) -> Result<Account, String> {
         let email = self.account.email.trim();
         if email.len() > 254
             || email
@@ -135,10 +136,40 @@ impl Login {
             GOOGLE..=FASTMAIL => {}
             _ => return Err("Choose a provider.".into()),
         }
-        if !account.oauth && self.secret.is_empty() {
+        if !account.oauth && password.is_empty() {
             return Err("Enter an app password.".into());
         }
         Ok(account)
+    }
+
+    fn submit(&mut self) -> Result<(Account, Secret, Secret), String> {
+        // Retain the public configuration for retries. Each secret leaves the
+        // form exactly once and is dropped even if local validation fails.
+        let mut password = std::mem::take(&mut self.secret);
+        let google_secret = std::mem::take(&mut self.client_secret);
+        let account = self.ready_account_with_password(&password)?;
+        if account.oauth {
+            let google_secret = if self.provider == GOOGLE {
+                google_secret
+            } else {
+                Secret::default()
+            };
+            mailwiz_signin::validate(
+                self.provider == MICROSOFT,
+                &account.email,
+                &self.client_id,
+                &google_secret,
+            )?;
+            return Ok((account, Secret::default(), google_secret));
+        }
+        if self.provider == GOOGLE {
+            // Generated passwords appear in groups of four in Google settings.
+            password.retain(|c| c != ' ');
+            if password.is_empty() {
+                return Err("Enter the app password Google generated.".into());
+            }
+        }
+        Ok((account, password, Secret::default()))
     }
 
     fn fields(&mut self, ui: &mut egui::Ui, sv: bool) {
@@ -154,8 +185,12 @@ impl Login {
         if self.provider == GOOGLE {
             ui.horizontal_wrapped(|ui| {
                 for (browser, text, icon) in [
-                    (true, tr("Browser", "Webbläsare"), Icon::Network),
                     (false, tr("App password", "Applösenord"), Icon::Lock),
+                    (
+                        true,
+                        tr("Sign in with Google", "Logga in med Google"),
+                        Icon::Network,
+                    ),
                 ] {
                     if ui
                         .add(Button::tab(self.browser == browser, icon, text))
@@ -164,7 +199,6 @@ impl Login {
                     {
                         self.clear_credentials();
                         self.browser = browser;
-                        self.client_id.clear();
                     }
                 }
             });
@@ -217,7 +251,25 @@ impl Login {
         if self.provider == MICROSOFT || self.provider == GOOGLE && self.browser {
             let microsoft = self.provider == MICROSOFT;
             if !mailwiz_signin::configured(microsoft) {
-                ui.label(tr("This build needs a desktop app registration. Use its client ID below.","Den här versionen kräver en registrerad skrivbordsapp. Ange dess klient-ID nedan."));
+                if microsoft {
+                    ui.label(tr(
+                        "Outlook uses browser sign-in. This preview needs a desktop client ID from Microsoft Entra.",
+                        "Outlook använder webbläsaren. Förhandsversionen kräver ett klient-ID för en skrivbordsapp från Microsoft Entra.",
+                    ));
+                    ui.hyperlink_to(
+                        tr("Open Microsoft Entra", "Öppna Microsoft Entra"),
+                        "https://entra.microsoft.com/",
+                    );
+                } else {
+                    ui.label(tr(
+                        "For browser sign-in, use a Google desktop client ID. You can also choose App password above.",
+                        "För webbinloggning behövs ett Google-klient-ID för en skrivbordsapp. Du kan också välja Applösenord ovan.",
+                    ));
+                    ui.hyperlink_to(
+                        tr("Open Google Cloud clients", "Öppna Google Cloud-klienter"),
+                        "https://console.cloud.google.com/auth/clients",
+                    );
+                }
                 ui.hyperlink_to(
                     tr("Registration guide", "Registreringsguide"),
                     "https://github.com/BatchRouter/MailWiz/blob/dev/docs/providers.md",
@@ -244,6 +296,22 @@ impl Login {
             }
             ui.small(tr("Choose this address in your browser. The session ends when the token expires or MailWiz closes.","Välj den här adressen i webbläsaren. Sessionen avslutas när token går ut eller MailWiz stängs."));
         } else {
+            if self.provider == GOOGLE {
+                ui.label(tr(
+                    "With 2-Step Verification on, generate an app password in your Google Account. Paste the 16 characters here.",
+                    "Aktivera tvåstegsverifiering och skapa ett applösenord i ditt Google-konto. Klistra in de 16 tecknen här.",
+                ));
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to(
+                        tr("Create app password", "Skapa applösenord"),
+                        "https://myaccount.google.com/apppasswords",
+                    );
+                    ui.hyperlink_to(
+                        tr("Missing this option?", "Saknas alternativet?"),
+                        "https://support.google.com/accounts/answer/185833",
+                    );
+                });
+            }
             field(
                 ui,
                 tr("App password", "Applösenord"),
@@ -251,7 +319,6 @@ impl Login {
                 true,
             );
             let help = match self.provider {
-                GOOGLE => Some("https://support.google.com/accounts/answer/185833"),
                 ICLOUD => Some("https://support.apple.com/102654"),
                 YAHOO => Some("https://help.yahoo.com/kb/SLN15241.html"),
                 FASTMAIL => {
@@ -289,15 +356,15 @@ impl Desk {
         if self.demo || self.job.is_some() {
             return;
         }
-        let account = match self.login.ready_account() {
-            Ok(a) => a,
+        let (account, password, google_secret) = match self.login.submit() {
+            Ok(data) => data,
             Err(e) => {
                 self.notice = e;
                 return;
             }
         };
         let microsoft = self.login.provider == MICROSOFT;
-        let mut login = std::mem::take(&mut self.login);
+        let client_id = self.login.client_id.clone();
         let name = if account.oauth {
             t(
                 self.p.appearance.sv,
@@ -313,15 +380,10 @@ impl Desk {
                 Zeroizing::new(mailwiz_signin::authorize(
                     microsoft,
                     &account.email,
-                    &login.client_id,
-                    &login.client_secret,
+                    &client_id,
+                    &google_secret,
                 )?)
             } else {
-                let mut password = std::mem::take(&mut login.secret);
-                if login.provider == GOOGLE {
-                    // Google displays the generated password in groups of four.
-                    password.retain(|c| c != ' ');
-                }
                 password
             };
             jobs::connect(account, secret)
@@ -439,6 +501,7 @@ mod tests {
     fn setup(provider: usize) -> Login {
         let mut login = Login::default();
         login.choose(provider);
+        login.browser = matches!(provider, GOOGLE | MICROSOFT);
         login.account.email = "sample@example.invalid".into();
         login.secret = Zeroizing::new("temporary".to_owned());
         login
@@ -471,7 +534,8 @@ mod tests {
                 false,
             ),
         ] {
-            let a = setup(provider).ready_account().unwrap();
+            let form = setup(provider);
+            let a = form.ready_account_with_password(&form.secret).unwrap();
             assert_eq!(a.imap_host, imap);
             assert_eq!(a.imap_port, 993);
             assert_eq!(a.smtp_host, smtp);
@@ -495,7 +559,7 @@ mod tests {
             login.account.smtp_host = "outgoing.example.invalid".into();
             login.account.smtp_port = 999;
             login.account.username = "other".into();
-            let a = login.ready_account().unwrap();
+            let a = login.ready_account_with_password(&login.secret).unwrap();
             assert!(a.oauth && a.username.is_empty());
             assert_eq!(saved_provider(&a), provider);
             let mut altered = a;
@@ -503,7 +567,11 @@ mod tests {
             let reconnect = Login::reconnect(&altered);
             assert_eq!(reconnect.provider, CUSTOM);
             assert!(!reconnect.browser && !reconnect.account.oauth);
-            assert!(reconnect.ready_account().is_err());
+            assert!(
+                reconnect
+                    .ready_account_with_password(&reconnect.secret)
+                    .is_err()
+            );
         }
     }
 
@@ -519,15 +587,20 @@ mod tests {
         );
         assert!(!form.browser);
         form.account.email = "first@example.invalid".into();
-        assert!(form.ready_account().is_err());
+        assert!(form.ready_account_with_password(&form.secret).is_err());
         form.account.imap_host = "imap.example.invalid".into();
         form.account.smtp_host = "smtp.example.invalid".into();
         form.account.oauth = true;
         form.browser = true;
         form.secret = Zeroizing::new("example".to_owned());
-        assert!(!form.ready_account().unwrap().oauth);
+        assert!(
+            !form
+                .ready_account_with_password(&form.secret)
+                .unwrap()
+                .oauth
+        );
         form.account.smtp_port = 25;
-        assert!(form.ready_account().is_err());
+        assert!(form.ready_account_with_password(&form.secret).is_err());
         form.clear_credentials();
         assert!(form.secret.is_empty());
     }
@@ -535,17 +608,73 @@ mod tests {
     #[test]
     fn google_password_and_oauth_modes_use_the_same_destinations() {
         let mut login = setup(GOOGLE);
-        let browser = login.ready_account().unwrap();
+        let browser = login.ready_account_with_password(&login.secret).unwrap();
         login.browser = false;
-        let password = login.ready_account().unwrap();
+        let password = login.ready_account_with_password(&login.secret).unwrap();
         assert!(!password.oauth && browser.oauth);
         assert_eq!(browser.imap_host, password.imap_host);
         assert_eq!(browser.smtp_host, password.smtp_host);
         login.clear_credentials();
-        assert!(login.ready_account().is_err());
+        assert!(login.ready_account_with_password(&login.secret).is_err());
         login.account.email = "header\r\ncc:x@invalid".into();
         login.browser = true;
-        assert!(login.ready_account().is_err());
+        assert!(login.ready_account_with_password(&login.secret).is_err());
+    }
+
+    #[test]
+    fn default_sign_in_follows_the_desktop_registration() {
+        let mut form = Login::default();
+        form.choose(GOOGLE);
+        assert_eq!(form.browser, mailwiz_signin::configured(false));
+        form.choose(MICROSOFT);
+        assert!(form.browser);
+        form.choose(ICLOUD);
+        assert!(!form.browser);
+    }
+
+    #[test]
+    fn browser_validation_preserves_public_fields_and_consumes_secrets() {
+        for (provider, id) in [
+            (GOOGLE, "12345-demo.apps.googleusercontent.com"),
+            (MICROSOFT, "12345678-9123-4567-89ab-cd0123456789"),
+        ] {
+            let mut form = setup(provider);
+            let original = form.account.email.clone();
+            for malformed in ["", "bad-id"] {
+                if malformed.is_empty() && mailwiz_signin::configured(provider == MICROSOFT) {
+                    continue;
+                }
+                form.client_id = malformed.into();
+                form.client_secret = Zeroizing::new("temporary".to_owned());
+                assert!(form.submit().is_err());
+                assert_eq!(form.account.email, original);
+                assert_eq!(form.client_id, malformed);
+                assert!(form.client_secret.is_empty() && form.secret.is_empty());
+            }
+            form.client_id = id.into();
+            form.client_secret = Zeroizing::new("example".to_owned());
+            let (account, secret, google_secret) = form.submit().unwrap();
+            assert!(account.oauth && secret.is_empty());
+            assert_eq!(google_secret.is_empty(), provider == MICROSOFT);
+            assert!(form.client_secret.is_empty() && form.secret.is_empty());
+            assert_eq!(form.account.email, original);
+            assert_eq!(form.client_id, id);
+        }
+    }
+
+    #[test]
+    fn gmail_app_password_ignores_group_spaces_and_keeps_address_for_retry() {
+        let mut form = setup(GOOGLE);
+        form.browser = false;
+        form.secret = Zeroizing::new("abcd efgh ijkl mnop".to_owned());
+        let (account, password, secret) = form.submit().unwrap();
+        assert_eq!(&*password, "abcdefghijklmnop");
+        assert!(!account.oauth && secret.is_empty() && form.secret.is_empty());
+        assert_eq!(form.account.email, account.email);
+        form.secret = Zeroizing::new("    ".to_owned());
+        assert!(form.submit().is_err());
+        assert!(form.secret.is_empty());
+        assert_eq!(form.account.email, account.email);
     }
 
     #[test]

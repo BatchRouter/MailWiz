@@ -10,11 +10,31 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from unittest.mock import patch
+
+import pack
 
 sys.path.insert(0, os.environ["BUILDWIZ"])
 import app
 import downloads
 import ewz
+
+
+def windows_environment(config, work):
+    """Simulate Windows dropping empty settings when BuildWiz launches pack.py."""
+    (work / "Cargo.toml").write_bytes(Path("Cargo.toml").read_bytes())
+    with patch.object(app, "ROOT", work), patch.object(app, "here", return_value="windows"):
+        expected = app.environment(config, app.version())
+        reduced = {key: value for key, value in expected.items() if value}
+        assert "APP_FEATURES" not in reduced
+        with patch.dict(os.environ, reduced, clear=True):
+            pack.restore_empty_settings(app, config)
+            assert all(os.environ.get(key) == value for key, value in expected.items())
+            assert app.features() == []
+            os.environ["APP_FEATURES"] = "fixture"
+            pack.restore_empty_settings(app, config)
+            assert app.features() == ["--features", "fixture"]
+    print("Empty BuildWiz settings restored and explicit feature selection retained.")
 
 
 def verify_contract():
@@ -94,4 +114,5 @@ if __name__ == "__main__":
         sys.exit("Run the contract checks with Python assertions enabled.")
     with tempfile.TemporaryDirectory() as temp:
         config, number = verify_contract()
+        windows_environment(config, Path(temp))
         fixture(config, number, Path(temp), args.windows_fixture)
