@@ -1,6 +1,6 @@
 # MailWiz security and privacy
 
-MailWiz 0.1.1 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
+MailWiz 0.1.2 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
 
 ## Opening mail
 
@@ -20,7 +20,9 @@ The host bounds the file read on the opened handle. A batch that would exceed 2,
 
 ## Server and local boundaries
 
-Provider access happens outside the decoder, only for explicit account and send operations. Browser OAuth uses PKCE and state with a loopback callback. The mail preview uses read-only IMAP commands, even when the provider requires broad permissions. There is no refresh-token store. A session can expire. SMTP submission needs a separate review action. TLS protects transport to a configured server, not end-to-end content. Only use mail servers you trust. A malicious configured server can see the credentials supplied to it.
+Provider access happens outside the decoder. Account setup uses local domain hints. Sign-in requires an explicit action. Optional timed inbox checks use already connected sessions while viewing mail. They stop after a failed check or a new connection. Browser OAuth uses PKCE and state with a loopback callback. The mail preview uses read-only IMAP commands, even when the provider requires broad permissions. There is no refresh-token store. A session can expire. SMTP submission needs a separate review action. TLS protects transport to a configured server, not end-to-end content. Only use mail servers you trust. A malicious configured server can see the credentials supplied to it.
+
+When you select a Google Desktop JSON file, MailWiz reads up to 64 KiB plus one byte for overflow detection. It accepts installed-app registrations with loopback redirects and fixed service metadata. It never uses an imported URL to authorize, exchange a token or deliver mail. Use a file you trust and protect the original separately. A manually supplied public ID can be saved with the connected account. Forget removes that ID. Application secrets and the original JSON stay outside the profile.
 
 Windows uses per-user DPAPI for the local snapshot. Credentials are excluded from serialization. No plaintext fallback is used if protection fails. Memory, crash dumps, clipboard, file exports, screenshots, OS backups and other software running under your login are outside this guarantee. The preview does not erase the provider's copy when you delete local mail.
 

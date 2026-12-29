@@ -4,12 +4,33 @@ use eframe::egui;
 use wiz_ui::settings::settings_card;
 use zeroize::Zeroizing;
 
-const GOOGLE: usize = 1;
-const MICROSOFT: usize = 2;
+pub(super) const GOOGLE: usize = 1;
+pub(super) const MICROSOFT: usize = 2;
 const ICLOUD: usize = 3;
 const YAHOO: usize = 4;
 const FASTMAIL: usize = 5;
 const CUSTOM: usize = 6;
+
+// A local hint only. Use complete domains so suffixes, lookalikes and
+// partial addresses never select a remote service.
+fn suggested_provider(email: &str) -> usize {
+    let email = email.trim_matches(' ');
+    let Some((user, domain)) = email.split_once('@') else {
+        return 0;
+    };
+    if user.is_empty() || email.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return 0;
+    }
+    match domain.to_ascii_lowercase().as_str() {
+        "gmail.com" | "googlemail.com" => GOOGLE,
+        "outlook.com" | "hotmail.com" | "live.com" | "msn.com" | "outlook.se" | "hotmail.se"
+        | "live.se" | "hotmail.co.uk" | "outlook.co.uk" => MICROSOFT,
+        "icloud.com" | "me.com" | "mac.com" => ICLOUD,
+        "yahoo.com" | "yahoo.se" | "yahoo.co.uk" | "ymail.com" | "rocketmail.com" => YAHOO,
+        "fastmail.com" | "fastmail.fm" => FASTMAIL,
+        _ => 0,
+    }
+}
 
 fn preset(provider: usize, email: &str, browser: bool) -> Account {
     let (incoming, outgoing, port) = match provider {
@@ -62,6 +83,10 @@ impl Login {
     fn choose(&mut self, provider: usize) {
         *self = Self {
             provider,
+            account: Account {
+                email: std::mem::take(&mut self.account.email),
+                ..Default::default()
+            },
             browser: provider == MICROSOFT
                 || (provider == GOOGLE && mailwiz_signin::configured(false)),
             ..Default::default()
@@ -79,6 +104,41 @@ impl Login {
             account: saved,
             ..Default::default()
         }
+    }
+
+    fn address_changed(&mut self, previous_hint: usize) {
+        self.clear_credentials();
+        self.client_id.clear();
+        // Keep a deliberate override for organization mail and custom IMAP.
+        if self.provider == 0 || self.provider == previous_hint {
+            let hint = suggested_provider(&self.account.email);
+            if hint != self.provider {
+                self.choose(hint);
+            }
+        }
+    }
+
+    fn restore_id(&mut self, saved: Option<&String>) {
+        if self.account.oauth
+            && matches!(self.provider, GOOGLE | MICROSOFT)
+            && !mailwiz_signin::configured(self.provider == MICROSOFT)
+            && let Some(id) = saved
+            && mailwiz_signin::valid_id(self.provider == MICROSOFT, id.trim())
+        {
+            self.client_id = id.trim().to_owned();
+        }
+    }
+
+    // Drop both kinds of credential before resolving the file picker result.
+    fn apply_import(&mut self, result: Result<(String, Secret), String>) -> Result<(), String> {
+        self.clear_credentials();
+        let (id, secret) = result?;
+        if self.provider != GOOGLE || !self.browser || id.trim().is_empty() {
+            return Err("Choose Google desktop sign-in first.".into());
+        }
+        self.client_id = id;
+        self.client_secret = secret;
+        Ok(())
     }
 
     fn clear_credentials(&mut self) {
@@ -139,16 +199,182 @@ impl Login {
         Ok((account, password, Secret::default()))
     }
 
-    fn fields(&mut self, ui: &mut egui::Ui, sv: bool) {
+    fn address_and_provider(&mut self, ui: &mut egui::Ui, sv: bool) -> bool {
         let tr = |en, sw| t(sv, en, sw);
-        if field(
+        let previous = suggested_provider(&self.account.email);
+        let mut changed = field(
             ui,
             tr("Email address", "E-postadress"),
             &mut self.account.email,
             false,
+        );
+        if changed {
+            self.address_changed(previous);
+        }
+        if self.provider == 0 {
+            ui.small(tr(
+                "Choose your mail service. For another IMAP server, choose Custom.",
+                "Välj din e-posttjänst. För en annan IMAP-server väljer du Eget.",
+            ));
+        } else if suggested_provider(&self.account.email) == self.provider {
+            ui.small(tr(
+                "Suggested from your address. You can change the provider below.",
+                "Förslag utifrån din adress. Du kan byta leverantör nedan.",
+            ));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let colors = wiz_ui::palette(ui.ctx());
+            for (id, name) in [
+                (GOOGLE, "Gmail"),
+                (MICROSOFT, "Outlook"),
+                (ICLOUD, "iCloud"),
+                (YAHOO, "Yahoo"),
+                (FASTMAIL, "Fastmail"),
+                (CUSTOM, tr("Custom", "Eget")),
+            ] {
+                let selected = self.provider == id;
+                let button = egui::Button::new(name)
+                    .selected(selected)
+                    .frame(true)
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        if selected { colors.accent } else { colors.line },
+                    ))
+                    .min_size(egui::vec2(94., 32.));
+                if ui.add(button).clicked() && !selected {
+                    self.choose(id);
+                    changed = true;
+                }
+            }
+        });
+        changed
+    }
+
+    fn registration_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        sv: bool,
+        demo: bool,
+        saved: Option<&String>,
+        notice: &mut String,
+    ) {
+        let tr = |en, sw| t(sv, en, sw);
+        let microsoft = self.provider == MICROSOFT;
+        if mailwiz_signin::configured(microsoft) && self.client_id.is_empty() {
+            ui.small(if microsoft {
+                tr(
+                    "Using MailWiz’s built-in Microsoft registration.",
+                    "MailWiz använder sin inbyggda Microsoft-registrering.",
+                )
+            } else {
+                tr(
+                    "Using MailWiz’s built-in Google registration.",
+                    "MailWiz använder sin inbyggda Google-registrering.",
+                )
+            });
+            return;
+        }
+        if microsoft {
+            ui.label(tr(
+                "Use a Microsoft desktop app ID to open browser sign-in.",
+                "Ange Microsofts klient-ID för en skrivbordsapp för att logga in i webbläsaren.",
+            ));
+        } else {
+            ui.label(tr(
+                "Choose the Desktop app JSON from Google Cloud or enter the client ID below.",
+                "Välj JSON-filen för en skrivbordsapp i Google Cloud eller ange klient-ID nedan.",
+            ));
+            let import = Button::secondary(
+                Icon::Folder,
+                tr(
+                    "Import Google Desktop JSON",
+                    "Importera Google Desktop-JSON",
+                ),
+            );
+            if ui.add_enabled(!demo, import).clicked() && !demo {
+                self.clear_credentials();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Google Desktop OAuth", &["json"])
+                    .pick_file()
+                {
+                    *notice = match self.apply_import(mailwiz_signin::read_google_desktop(&path)) {
+                        Ok(()) => tr(
+                            "Google client ID loaded. Review it before continuing.",
+                            "Googles klient-ID har lästs in. Granska det innan du fortsätter.",
+                        )
+                        .into(),
+                        Err(e) => {
+                            if sv {
+                                "Välj en giltig JSON-fil för en skrivbordsapp från Google Cloud."
+                                    .into()
+                            } else {
+                                e
+                            }
+                        }
+                    };
+                }
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            let (name, url) = if microsoft {
+                ("Microsoft Entra", "https://entra.microsoft.com/")
+            } else {
+                (
+                    "Google Cloud",
+                    "https://console.cloud.google.com/auth/clients",
+                )
+            };
+            ui.hyperlink_to(name, url);
+            ui.hyperlink_to(
+                tr("Registration guide", "Registreringsguide"),
+                "https://github.com/BatchRouter/MailWiz/blob/main/docs/providers.md",
+            );
+        });
+        if field(
+            ui,
+            tr("Application (client) ID", "Program-ID (klient-ID)"),
+            &mut self.client_id,
+            false,
         ) {
             self.clear_credentials();
+            notice.clear();
         }
+        if !self.client_id.trim().is_empty() {
+            let remembered = saved.is_some_and(|id| !id.is_empty() && id == self.client_id.trim());
+            ui.small(if remembered {
+                tr(
+                    "Using the client ID saved for this mailbox.",
+                    "Det sparade klient-ID:t för den här brevlådan används.",
+                )
+            } else {
+                tr(
+                    "This client ID will be saved after a successful connection.",
+                    "Klient-ID:t sparas när anslutningen lyckas.",
+                )
+            });
+        }
+        if !microsoft {
+            field(
+                ui,
+                tr(
+                    "Desktop client secret, if issued",
+                    "Klienthemlighet om en sådan finns",
+                ),
+                &mut self.client_secret,
+                true,
+            );
+        }
+    }
+
+    fn fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        sv: bool,
+        demo: bool,
+        saved: Option<&String>,
+        notice: &mut String,
+    ) {
+        let tr = |en, sw| t(sv, en, sw);
         if self.provider == GOOGLE {
             ui.horizontal_wrapped(|ui| {
                 for (browser, text, icon) in [
@@ -216,51 +442,7 @@ impl Login {
             }
         }
         if self.provider == MICROSOFT || self.provider == GOOGLE && self.browser {
-            let microsoft = self.provider == MICROSOFT;
-            if !mailwiz_signin::configured(microsoft) {
-                if microsoft {
-                    ui.label(tr(
-                        "Outlook uses browser sign-in. This preview needs a desktop client ID from Microsoft Entra.",
-                        "Outlook använder webbläsaren. Förhandsversionen kräver ett klient-ID för en skrivbordsapp från Microsoft Entra.",
-                    ));
-                    ui.hyperlink_to(
-                        tr("Open Microsoft Entra", "Öppna Microsoft Entra"),
-                        "https://entra.microsoft.com/",
-                    );
-                } else {
-                    ui.label(tr(
-                        "For browser sign-in, use a Google desktop client ID. You can also choose App password above.",
-                        "För webbinloggning behövs ett Google-klient-ID för en skrivbordsapp. Du kan också välja Applösenord ovan.",
-                    ));
-                    ui.hyperlink_to(
-                        tr("Open Google Cloud clients", "Öppna Google Cloud-klienter"),
-                        "https://console.cloud.google.com/auth/clients",
-                    );
-                }
-                ui.hyperlink_to(
-                    tr("Registration guide", "Registreringsguide"),
-                    "https://github.com/BatchRouter/MailWiz/blob/dev/docs/providers.md",
-                );
-                if field(
-                    ui,
-                    tr("Application (client) ID", "Program-ID (klient-ID)"),
-                    &mut self.client_id,
-                    false,
-                ) {
-                    self.clear_credentials();
-                }
-                if !microsoft {
-                    field(
-                        ui,
-                        tr(
-                            "Desktop client secret, if issued",
-                            "Klienthemlighet om en sådan finns",
-                        ),
-                        &mut self.client_secret,
-                        true,
-                    );
-                }
-            }
+            self.registration_fields(ui, sv, demo, saved, notice);
             ui.small(tr("Choose this address in your browser. The session ends when the token expires or MailWiz closes.","Välj den här adressen i webbläsaren. Sessionen avslutas när token går ut eller MailWiz stängs."));
         } else {
             if self.provider == GOOGLE {
@@ -303,17 +485,15 @@ impl Login {
         }
         if self.provider != CUSTOM {
             let a = preset(self.provider, self.account.email.trim(), self.browser);
-            ui.small(format!(
-                "{} · 993 TLS      {} · {} {}",
-                a.imap_host,
-                a.smtp_host,
-                a.smtp_port,
-                if a.smtp_port == 587 {
+            ui.horizontal_wrapped(|ui| {
+                ui.small(format!("{} · 993 TLS", a.imap_host));
+                let security = if a.smtp_port == 587 {
                     "STARTTLS"
                 } else {
                     "TLS"
-                }
-            ));
+                };
+                ui.small(format!("{} · {} {security}", a.smtp_host, a.smtp_port));
+            });
         }
     }
 }
@@ -331,7 +511,11 @@ impl Desk {
             }
         };
         let microsoft = self.login.provider == MICROSOFT;
-        let client_id = self.login.client_id.clone();
+        let client_id = if account.oauth && !mailwiz_signin::configured(microsoft) {
+            self.login.client_id.trim().to_owned()
+        } else {
+            String::new()
+        };
         let name = if account.oauth {
             t(
                 self.p.appearance.sv,
@@ -353,7 +537,7 @@ impl Desk {
             } else {
                 password
             };
-            jobs::connect(account, secret)
+            jobs::connect(account, secret, client_id)
         }));
     }
 
@@ -379,6 +563,7 @@ impl Desk {
                             }
                             if ui.add(Button::secondary(Icon::Refresh,tr("Reconnect","Anslut igen"))).clicked(){
                                 self.login=Login::reconnect(a);
+                                self.login.restore_id(self.p.client_ids.get(&a.email));
                                 self.confirm=Confirm::None;
                                 self.notice.clear();
                             }
@@ -393,6 +578,7 @@ impl Desk {
         if let Some(i) = remove {
             let removed = self.p.accounts.remove(i);
             self.sessions.remove(&removed.email);
+            self.p.client_ids.remove(&removed.email);
             if self.account.as_ref() == Some(&removed.email) {
                 self.account = None
             }
@@ -415,58 +601,81 @@ impl Desk {
     pub(super) fn accounts(&mut self, root: &mut egui::Ui) {
         let sv = self.p.appearance.sv;
         let tr = |en, sw| t(sv, en, sw);
-        egui::CentralPanel::default().show_inside(root,|ui|{
-            egui::ScrollArea::vertical().id_salt("mailwiz accounts").auto_shrink([false,false]).show(ui,|ui|{
-                let width=ui.available_width().min(650.);
-                ui.add_space(16.);
-                ui.horizontal(|ui|{
-                    ui.add_space(((ui.available_width()-width)/2.).max(0.));
-                    ui.vertical(|ui|{
-                        ui.set_width(width);
-                        ui.spacing_mut().item_spacing.y=9.;
-                        ui.label(wiz_ui::fonts::weight(ui.ctx(),tr("Accounts","Konton"),680.).size(23.));
-                        if self.demo {
-                            ui.label(tr("Demo mode · Explore setup with sample details only.","Demoläge · Prova inställningarna med exempeluppgifter."));
-                        }
-                        ui.add_enabled_ui(self.job.is_none(),|ui|{
-                            self.saved_accounts(ui,sv);
-                            settings_card(ui,tr("Add an account","Lägg till ett konto"),None,|ui|{
-                                ui.horizontal_wrapped(|ui|{
-                                    for (id,name) in [(GOOGLE,"Gmail"),(MICROSOFT,"Outlook"),(ICLOUD,"iCloud"),(YAHOO,"Yahoo"),(FASTMAIL,"Fastmail"),(CUSTOM,tr("Custom","Eget"))]{
-                                        let selected = self.login.provider == id;
-                                        let colors = wiz_ui::palette(ui.ctx());
-                                        let button = egui::Button::new(name)
-                                            .selected(selected)
-                                            .frame(true)
-                                            .stroke(egui::Stroke::new(1.0_f32, if selected { colors.accent } else { colors.line }))
-                                            .min_size(egui::vec2(94.,32.));
-                                        if ui.add(button).clicked() && self.login.provider!=id{
-                                            self.login.choose(id);
-                                            self.confirm=Confirm::None;
+        egui::CentralPanel::default().show_inside(root, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("mailwiz accounts")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let width = ui.available_width().min(650.);
+                    ui.add_space(16.);
+                    ui.horizontal(|ui| {
+                        ui.add_space(((ui.available_width() - width) / 2.).max(0.));
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
+                            ui.spacing_mut().item_spacing.y = 9.;
+                            ui.label(
+                                wiz_ui::fonts::weight(ui.ctx(), tr("Accounts", "Konton"), 680.)
+                                    .size(23.),
+                            );
+                            if self.demo {
+                                ui.label(tr(
+                                    "Demo mode · Explore setup with sample details only.",
+                                    "Demoläge · Prova inställningarna med exempeluppgifter.",
+                                ));
+                            }
+                            ui.add_enabled_ui(self.job.is_none(), |ui| {
+                                self.saved_accounts(ui, sv);
+                                self.inbox_schedule(ui, sv);
+                                settings_card(
+                                    ui,
+                                    tr("Add an account", "Lägg till ett konto"),
+                                    None,
+                                    |ui| {
+                                        if self.login.address_and_provider(ui, sv) {
+                                            self.confirm = Confirm::None;
                                             self.notice.clear();
                                         }
-                                    }
-                                });
-                                if self.login.provider==0 {
-                                    ui.small(tr("Choose your provider to see sign-in options. Use Custom for another IMAP server.","Välj din leverantör för att se inloggningsalternativ. Välj Eget för en annan IMAP-server."));
-                                } else {
-                                    ui.add_space(6.);
-                                    self.login.fields(ui,sv);
-                                    ui.add_space(5.);
-                                    let label=match self.login.provider {
-                                        GOOGLE if self.login.browser=>tr("Continue with Google","Fortsätt med Google"),
-                                        MICROSOFT=>tr("Continue with Microsoft","Fortsätt med Microsoft"),
-                                        _=>tr("Connect account","Anslut konto"),
-                                    };
-                                    if ui.add_enabled(!self.demo,Button::primary(Icon::Lock,label)).clicked(){
-                                        self.connect_mailbox(ui.ctx());
-                                    }
-                                }
+                                        if self.login.provider != 0 {
+                                            ui.add_space(6.);
+                                            let saved = self
+                                                .p
+                                                .client_ids
+                                                .get(self.login.account.email.trim());
+                                            self.login.fields(
+                                                ui,
+                                                sv,
+                                                self.demo,
+                                                saved,
+                                                &mut self.notice,
+                                            );
+                                            ui.add_space(5.);
+                                            let label = match self.login.provider {
+                                                GOOGLE if self.login.browser => tr(
+                                                    "Continue with Google",
+                                                    "Fortsätt med Google",
+                                                ),
+                                                MICROSOFT => tr(
+                                                    "Continue with Microsoft",
+                                                    "Fortsätt med Microsoft",
+                                                ),
+                                                _ => tr("Connect account", "Anslut konto"),
+                                            };
+                                            if ui
+                                                .add_enabled(
+                                                    !self.demo,
+                                                    Button::primary(Icon::Lock, label),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.connect_mailbox(ui.ctx());
+                                            }
+                                        }
+                                    },
+                                );
                             });
                         });
                     });
                 });
-            });
         });
     }
 }
@@ -571,12 +780,12 @@ mod tests {
     }
 
     #[test]
-    fn provider_changes_clear_all_credential_inputs() {
+    fn provider_changes_keep_the_address_and_clear_all_credential_inputs() {
         let mut form = setup(GOOGLE);
         form.client_id = "example.apps.googleusercontent.com".into();
         form.client_secret = Zeroizing::new("example".to_owned());
         form.choose(CUSTOM);
-        assert!(form.account.email.is_empty());
+        assert_eq!(form.account.email, "sample@example.invalid");
         assert!(
             form.secret.is_empty() && form.client_secret.is_empty() && form.client_id.is_empty()
         );
@@ -673,6 +882,166 @@ mod tests {
     }
 
     #[test]
+    fn exact_domains_suggest_a_provider_locally() {
+        for (domain, id) in [
+            ("Gmail.COM", GOOGLE),
+            ("googlemail.com", GOOGLE),
+            ("outlook.com", MICROSOFT),
+            ("hotmail.se", MICROSOFT),
+            ("icloud.com", ICLOUD),
+            ("Yahoo.com", YAHOO),
+            ("fastmail.com", FASTMAIL),
+        ] {
+            let mut login = Login::default();
+            login.account.email = format!("user+alias@{domain}");
+            login.address_changed(0);
+            assert_eq!(login.provider, id);
+            assert_eq!(login.account.email, format!("user+alias@{domain}"));
+            assert!(login.account.imap_host.is_empty() && login.account.smtp_host.is_empty());
+            assert!(login.secret.is_empty() && login.client_secret.is_empty());
+        }
+        for email in [
+            "",
+            "john@",
+            "@gmail.com",
+            "user@corp.gmail.com",
+            "user@gmail.com.invalid",
+            "user@outlook.example",
+            "user@@yahoo.com",
+            "user@icloud.com.",
+            "user
+@gmail.com",
+            "user@googleusercontent.com",
+        ] {
+            assert_eq!(suggested_provider(email), 0);
+        }
+    }
+
+    #[test]
+    fn changing_the_address_resets_sign_in_and_preserves_a_manual_override() {
+        let mut login = setup(GOOGLE);
+        login.account.email = "sample@outlook.com".into();
+        login.client_id = "example.apps.googleusercontent.com".into();
+        login.client_secret = Secret::new("temporary".to_owned());
+        login.address_changed(GOOGLE);
+        assert_eq!(login.provider, MICROSOFT);
+        assert!(
+            login.secret.is_empty() && login.client_id.is_empty() && login.client_secret.is_empty()
+        );
+        login.choose(CUSTOM);
+        login.account.imap_host = "imap.example.invalid".into();
+        login.secret = Secret::new("temporary".to_owned());
+        login.account.email = "second@outlook.com".into();
+        login.address_changed(MICROSOFT);
+        assert_eq!(login.provider, CUSTOM);
+        assert_eq!(login.account.imap_host, "imap.example.invalid");
+        assert!(login.secret.is_empty());
+        login.choose(YAHOO);
+        assert_eq!(login.account.email, "second@outlook.com");
+        assert!(login.account.imap_host.is_empty());
+    }
+
+    #[test]
+    fn restore_only_recognized_oauth_profiles_without_a_bundled_registration() {
+        for (provider, id) in [
+            (GOOGLE, "12345-demo.apps.googleusercontent.com"),
+            (MICROSOFT, "12345678-9123-4567-89ab-cd0123456789"),
+        ] {
+            let id = id.to_owned();
+            let account = preset(provider, "demo@example.invalid", true);
+            let mut login = Login::reconnect(&account);
+            login.restore_id(Some(&id));
+            if mailwiz_signin::configured(provider == MICROSOFT) {
+                assert!(login.client_id.is_empty());
+            } else {
+                assert_eq!(login.client_id, id);
+            }
+            assert!(login.secret.is_empty() && login.client_secret.is_empty());
+            let mut altered = account;
+            altered.imap_host = "imap.example.invalid".into();
+            let mut custom = Login::reconnect(&altered);
+            custom.restore_id(Some(&id));
+            assert!(custom.client_id.is_empty() && !custom.browser);
+            let mut unrelated = Login::reconnect(&preset(provider, "demo@example.invalid", true));
+            unrelated.restore_id(Some(&"invalid".to_owned()));
+            assert!(unrelated.client_id.is_empty());
+        }
+        let mut password = Login::reconnect(&preset(GOOGLE, "sample@gmail.com", false));
+        password.restore_id(Some(&"12345-test.apps.googleusercontent.com".to_owned()));
+        assert!(password.client_id.is_empty());
+    }
+
+    #[test]
+    fn imported_client_credentials_cannot_survive_a_failed_import_or_switch() {
+        let mut login = setup(GOOGLE);
+        let id = "12345-demo.apps.googleusercontent.com".to_owned();
+        login
+            .apply_import(Ok((id.clone(), Secret::new("synthetic".into()))))
+            .unwrap();
+        assert_eq!(login.client_id, id);
+        assert_eq!(&*login.client_secret, "synthetic");
+        assert!(login.secret.is_empty());
+        assert!(login.apply_import(Err("invalid".into())).is_err());
+        assert!(login.secret.is_empty() && login.client_secret.is_empty());
+        login.choose(MICROSOFT);
+        assert!(
+            login
+                .apply_import(Ok((id, Secret::new("synthetic".into()))))
+                .is_err()
+        );
+        assert!(login.client_id.is_empty() && login.client_secret.is_empty());
+    }
+
+    #[test]
+    fn first_frame_has_an_address_and_all_six_presets_without_credentials() {
+        for sv in [true, false] {
+            for width in [340., 650.] {
+                let mut form = Login::default();
+                let context = egui::Context::default();
+                wiz_ui::configure_product_local(&context, wiz_ui::Product::ShellWiz);
+                let frame = context.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 740.),
+                        )),
+                        ..Default::default()
+                    },
+                    |root| {
+                        egui::CentralPanel::default().show_inside(root, |ui| {
+                            form.address_and_provider(ui, sv);
+                        });
+                    },
+                );
+                let visible = frame
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(txt) => Some(txt.galley.text()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    visible.first().copied(),
+                    Some(t(sv, "Email address", "E-postadress"))
+                );
+                for name in [
+                    "Gmail",
+                    "Outlook",
+                    "iCloud",
+                    "Yahoo",
+                    "Fastmail",
+                    t(sv, "Custom", "Eget"),
+                ] {
+                    assert!(visible.contains(&name), "{name} missing from {visible:?}");
+                }
+                assert_eq!(form.provider, 0);
+                assert!(form.secret.is_empty() && form.client_secret.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn passwords_stay_masked_in_both_languages() {
         for sv in [false, true] {
             for provider in [GOOGLE, MICROSOFT, ICLOUD, YAHOO, FASTMAIL, CUSTOM] {
@@ -690,7 +1059,7 @@ mod tests {
                     },
                     |root| {
                         egui::CentralPanel::default().show_inside(root, |ui| {
-                            login.fields(ui, sv);
+                            login.fields(ui, sv, true, None, &mut String::new());
                         });
                     },
                 );

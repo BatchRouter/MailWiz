@@ -9,7 +9,8 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
         .data(|v| v.get_temp::<(usize, u32)>(id))
         .unwrap_or_default();
     let names = [
-        "inbox", "settings", "calendar", "compose", "accounts", "compact",
+        "inbox", "settings", "calendar", "compose", "accounts", "gmail", "outlook", "review",
+        "compact",
     ];
     if scene >= names.len() {
         return;
@@ -38,6 +39,18 @@ pub(super) fn step(app: &mut Desk, ctx: &egui::Context) {
             3 => app.go(View::Compose),
             4 => app.go(View::Accounts),
             5 => {
+                app.login.account.email = "sample@example.invalid".into();
+                app.login.provider = accounts::GOOGLE;
+                app.login.browser = true;
+            }
+            6 => {
+                app.login.provider = accounts::MICROSOFT;
+            }
+            7 => {
+                let invite = app.p.mail[2].data.calendar.clone();
+                app.import(&invite);
+            }
+            8 => {
                 app.go(View::Inbox);
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(685., 515.)))
             }

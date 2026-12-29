@@ -14,7 +14,7 @@ pub type Secret = Zeroizing<String>;
 pub type Output = Result<Change, String>;
 pub enum Change {
     Mail(Vec<Item>, usize),
-    SignedIn(Account, Secret, Vec<Item>, usize),
+    SignedIn(Account, Secret, String, Vec<Item>, usize),
     Sent(Draft),
     Invite(String),
     Exported,
@@ -80,9 +80,9 @@ pub fn open(path: &Path) -> Output {
         0,
     ))
 }
-pub fn connect(a: Account, s: Secret) -> Output {
+pub fn connect(a: Account, s: Secret, public_id: String) -> Output {
     let (items, skipped) = fetch(&a, &s)?;
-    Ok(Change::SignedIn(a, s, items, skipped))
+    Ok(Change::SignedIn(a, s, public_id, items, skipped))
 }
 pub fn sync(a: Account, s: Secret) -> Output {
     let (items, skipped) = fetch(&a, &s)?;

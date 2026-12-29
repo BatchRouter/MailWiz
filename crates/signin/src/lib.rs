@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod callback;
+mod desktop;
+pub use desktop::read_google_desktop;
 
 use oauth2::{
     AuthType, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpRequest,
@@ -47,7 +49,9 @@ fn bundled_id(microsoft: bool) -> &'static str {
     if microsoft { MICROSOFT_ID } else { GOOGLE_ID }
 }
 
-fn valid_id(microsoft: bool, id: &str) -> bool {
+/// Check the exact shape of a Microsoft application ID or Google desktop ID locally.
+/// The provider checks registration and permissions during consent.
+pub fn valid_id(microsoft: bool, id: &str) -> bool {
     if microsoft {
         return id.len() == 36
             && id.bytes().enumerate().all(|(index, ch)| {

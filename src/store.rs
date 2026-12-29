@@ -45,6 +45,8 @@ pub struct Item {
     #[serde(skip)]
     pub index: String,
     #[serde(skip)]
+    pub timestamp: Option<i64>,
+    #[serde(skip)]
     storage_bytes: usize,
 }
 impl Item {
@@ -64,6 +66,9 @@ impl Item {
     }
     fn prepare(&mut self) {
         let d = &self.data;
+        self.timestamp = chrono::DateTime::parse_from_rfc3339(&d.date)
+            .ok()
+            .map(|d| d.timestamp_millis());
         if self.storage_bytes == 0 {
             self.storage_bytes = Zeroizing::new(
                 serde_json::to_vec(&(&self.account, d)).expect("serializable letter"),
@@ -118,6 +123,8 @@ pub struct Profile {
     pub appearance: Appearance,
     pub agenda: Agenda,
     pub accounts: Vec<Account>,
+    // Public, user-supplied desktop identifiers only. No bearer tokens or application secrets.
+    pub client_ids: std::collections::BTreeMap<String, String>,
     pub mail: Vec<Item>,
     pub draft: Draft,
     pub submission: crate::submission::Submission,
@@ -135,7 +142,23 @@ pub fn lock(path: &Path) -> Result<std::fs::File> {
     f.try_lock()?;
     Ok(f)
 }
+fn matches_client(account: &Account, id: &str) -> bool {
+    account.oauth
+        && [false, true].into_iter().any(|ms| {
+            *account == Account::browser(ms, &account.email) && mailwiz_signin::valid_id(ms, id)
+        })
+}
 impl Profile {
+    // Only the worker result from a successful mailbox connection reaches here.
+    pub fn connected(&mut self, account: Account, id: &str) {
+        self.accounts.retain(|old| old.email != account.email);
+        self.client_ids.remove(&account.email);
+        if matches_client(&account, id.trim()) {
+            self.client_ids
+                .insert(account.email.clone(), id.trim().into());
+        }
+        self.accounts.insert(0, account);
+    }
     pub fn insert(&mut self, batch: Vec<Item>) -> Result<usize> {
         let mut seen: std::collections::HashSet<String> =
             self.mail.iter().map(|m| m.key.clone()).collect();
@@ -187,11 +210,15 @@ impl Profile {
         f.take((MAX_FILE + 1) as u64).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= MAX_FILE, "Oversized profile");
         let mut p: Self = serde_json::from_slice(&protect(&mut bytes, false)?)?;
-        let mut addresses = std::collections::HashSet::new();
+        let mut addresses = std::collections::HashMap::new();
         ensure!(
-            p.accounts.iter().all(|a| addresses.insert(&a.email)),
+            p.accounts
+                .iter()
+                .all(|a| addresses.insert(&a.email, a).is_none()),
             "Duplicate saved mailbox"
         );
+        p.client_ids
+            .retain(|email, id| addresses.get(email).is_some_and(|a| matches_client(a, id)));
         ensure!(p.mail.len() <= 2500, "Mailbox count exceeds limit");
         p.appearance.normalize();
         p.mail.iter_mut().for_each(Item::prepare);
@@ -499,6 +526,15 @@ mod tests {
             smtp_host: "smtp.example.invalid".into(),
             ..Default::default()
         });
+        p.connected(
+            Account::browser(false, "google@example.invalid"),
+            "desktop.apps.googleusercontent.com",
+        );
+        p.accounts.reverse();
+        p.client_ids
+            .insert(WORK.into(), "stale.apps.googleusercontent.com".into());
+        p.client_ids
+            .insert("orphan".into(), "stale.apps.googleusercontent.com".into());
         p.signature = "Synthetic signature".into();
         p.saved = vec!["from:åsa is:starred".into()];
         p.draft = Draft {
@@ -528,6 +564,11 @@ mod tests {
         assert!(restored.draft == p.draft);
         assert_eq!(restored.accounts[0].email, WORK);
         assert_eq!(restored.accounts[0].imap_host, "imap.example.invalid");
+        assert_eq!(restored.client_ids.len(), 1);
+        assert_eq!(
+            restored.client_ids["google@example.invalid"],
+            "desktop.apps.googleusercontent.com"
+        );
         assert_eq!(restored.signature, p.signature);
         assert_eq!(restored.saved, p.saved);
         assert_eq!(restored.mail.len(), 2);
@@ -551,6 +592,28 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn registration_ids_follow_only_the_matching_verified_account() {
+        let mut p: Profile = serde_json::from_str(r#"{"accounts":[]}"#).unwrap();
+        assert!(p.client_ids.is_empty());
+        let g = Account::browser(false, WORK);
+        let id = "desktop.apps.googleusercontent.com";
+        let ms = "5a5723db-f8ef-46f8-bb96-116873420144";
+        let other = "personal@example.invalid";
+        p.connected(g.clone(), id);
+        p.connected(Account::browser(true, other), ms);
+        assert_eq!(p.client_ids[WORK], id);
+        assert_eq!(p.client_ids[other], ms);
+        p.connected(g.clone(), ms);
+        assert!(!p.client_ids.contains_key(WORK));
+        assert_eq!(p.accounts.len(), 2);
+        p.connected(g.clone(), id);
+        p.connected(Account { oauth: false, ..g }, id);
+        assert!(!p.client_ids.contains_key(WORK));
+        assert_eq!(p.client_ids[other], ms);
+        p.connected(Account::browser(true, other), "");
+        assert!(p.client_ids.is_empty());
+    }
     #[test]
     fn filters_and_accounts() {
         let d = Letter {

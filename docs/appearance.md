@@ -8,7 +8,7 @@ Open Settings with the gear or press Ctrl+, (Command+, on Mac). Changes take eff
 
 - **Appearance** starts with **Follow Wiz**. It follows ShellWiz colours as they change. Choose Light or Dark for a separate MailWiz look. Light contrast and Dark contrast increase the contrast of labels and controls. Each local theme has a choice of Sky, Mint, Iris, Apricot or Gold accents, plus the default product colour.
 - **Inbox** starts with the folder sidebar and reading pane visible. Turn off the reading pane to give the list more room. Choose compact rows, hide sender initials or turn off previews to fit more messages on screen. Enable Unread only to filter the list. Turn it off again to see previously read messages.
-- **Reading** lets you try text size, line spacing and maximum text width on a sample message. These values apply to message text. Standard buttons and the settings panel keep their usual sizes.
+- **Reading** lets you try text size, paragraph spacing and maximum text width on a sample message. These values apply to message text. Standard buttons and the settings panel keep their usual sizes.
 - **Advanced** adjusts the message list width and the frames around settings cards. To set the frames locally, turn off Use theme default, then change Show borders. Follow Wiz uses the suite’s border preference by default. Local colour themes start with visible frames.
 - **Reset appearance** restores the starting layout, typography, filters and Wiz colours while keeping the language selection. Mail and calendar data are separate from this reset.
 
@@ -19,6 +19,10 @@ In wider windows, press Ctrl+F (Command+F on Mac) and search for a page or optio
 Use **Folders** when the sidebar is hidden. **All accounts** returns from an individual account or **On this device** to the combined inbox. The Open button in the header is available in both compact and wide windows.
 
 The filter icon next to **Check inbox** opens **Unread only**, **With attachments** and **Oldest first**. Type a search or apply a filter to see the match count. **Clear filters** clears the search and attachment filter, turns off the saved unread preference and restores newest first. The current folder and account stay selected. Opening an unread message marks it read and keeps it available in the reader while the unread list updates. Use Back in a narrow window to return to the list.
+
+Messages appear newest first across accounts and imported files. Choose **Oldest first** to reverse the date order while keeping the open message selected. MailWiz compares timestamps across time zones. Messages with equal timestamps keep their mailbox order. Missing or invalid dates appear last in either direction.
+
+**Save search** stores the text in the search box. Choose the account you want to search, then select a saved search in the sidebar. It opens **All mail** for that account, including archived messages and excluding Trash. Choose **All accounts** first to search across accounts. **Unread only** still applies. The attachment filter clears when you open a saved search and the current sort order stays in effect.
 
 Choose **More** and **Find in message** to focus the search field. The count covers the displayed text. For long messages, the reader displays up to 128,000 UTF-8 bytes and 2,048 paragraphs. **Copy message** copies the entire text.
 
@@ -33,7 +37,7 @@ MailWiz uses logical points so that text scales with the display.
 | Message list width | 310 | 230–510 |
 | Message text size | 16 | 12–30 |
 | Maximum text width | 700 | 320–1100 |
-| Extra line spacing | 10 | 0–24 |
+| Extra paragraph spacing | 10 | 0–24 |
 
 The 0.1.1 default adds more space between paragraphs. Existing profiles keep their saved spacing. The default inbox shows all messages, previews and initials at regular density. English is the initial language. English and Swedish labels are available for the display controls. The shared Wiz settings search has English placeholder and empty-result text.
 
