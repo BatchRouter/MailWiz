@@ -1,0 +1,5 @@
+MailWiz
+Copyright 2026 BatchRouter
+
+Uses wiz-base from CoreWiz, wiz-ui and the patched winit from DesignWiz.
+The reader includes mail-parser and html5gum. See the accompanying license notices.
