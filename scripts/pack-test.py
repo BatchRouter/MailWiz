@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -35,6 +36,31 @@ def windows_environment(config, work):
             pack.restore_empty_settings(app, config)
             assert app.features() == ["--features", "fixture"]
     print("Empty BuildWiz settings restored and explicit feature selection retained.")
+
+
+def website_contract(work):
+    """Promotion must never link to an incomplete, draft or stable release."""
+    root = work / "website"
+    (root / "assets").mkdir(parents=True)
+    source = Path("site/index.html").read_text(encoding="utf-8")
+    page = root / "index.html"
+    page.write_text(source, encoding="utf-8")
+    names = re.findall(r'/releases/download/v[0-9.]+/([^"]+)', source)
+    assets = [{"name": name, "state": "uploaded", "size": 1} for name in names]
+    release = {"draft": False, "prerelease": True, "assets": assets}
+    previews = [
+        dict(release, tag_name="v99.0.4", draft=True),
+        dict(release, tag_name="v99.0.3", prerelease=False),
+        dict(release, tag_name="v99.0.2", assets=assets[:-1]),
+        dict(release, tag_name="v99.0.1"),
+    ]
+    with patch.dict(os.environ, {"SITE": str(root), "PUBLISH": "true"}), \
+            patch.object(subprocess, "check_output", return_value=json.dumps(previews)):
+        runpy.run_path("scripts/site.py")
+    html = page.read_text(encoding="utf-8")
+    assert set(re.findall(r"/releases/(?:tag|download)/(v[0-9.]+)", html)) == {"v99.0.1"}
+    assert (root / "assets/inbox.png").read_bytes() == Path("assets/inbox.png").read_bytes()
+    print("Website selected a complete public preview and staged the inbox image.")
 
 
 def verify_contract():
@@ -114,5 +140,6 @@ if __name__ == "__main__":
         sys.exit("Run the contract checks with Python assertions enabled.")
     with tempfile.TemporaryDirectory() as temp:
         config, number = verify_contract()
+        website_contract(Path(temp))
         windows_environment(config, Path(temp))
         fixture(config, number, Path(temp), args.windows_fixture)

@@ -4,7 +4,7 @@
 
 ## Install
 
-**Windows, macOS and Linux · 0.2.2 developer preview**
+**Windows, macOS and Linux · 0.2.3 developer preview**
 
 From a source checkout with [Rust and the desktop build tools](#build) installed, open PowerShell or a terminal and start an empty offline session.
 
@@ -12,11 +12,11 @@ From a source checkout with [Rust and the desktop build tools](#build) installed
 cargo run --locked -- --demo
 ```
 
-[BatchRouter](https://batchrouter.com) develops MailWiz in Rust. The offline demo starts empty and discards changes on close. Keep your original messages and calendar files. For the first connection, use a test account. On macOS and Linux, create a [passphrase-protected profile](docs/storage.md) or work temporarily. Windows protects the saved profile using the current user’s Data Protection API (DPAPI). Sign in each session by default. Windows users can opt into [saved sign-in](docs/providers.md#remember-a-sign-in-on-windows) after connecting.
+[Explore the MailWiz preview](https://batchrouter.github.io/MailWiz/) · [BatchRouter](https://batchrouter.com) develops MailWiz in Rust. The offline demo starts empty and discards changes on close. Keep your original messages and calendar files. For the first connection, use a test account. On macOS and Linux, create a [passphrase-protected profile](docs/storage.md) or work temporarily. Windows protects the saved profile using the current user’s Data Protection API (DPAPI). Sign in each session by default. Windows users can opt into [saved sign-in](docs/providers.md#remember-a-sign-in-on-windows) after connecting.
 
 ### Preview downloads
 
-The [0.2.2 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.2.2) is the publication point for the files below. Check the file against the release’s SHA256SUMS before opening it. The preview ships without publisher signing or Apple notarization. Your system may ask you to verify the source.
+The [0.2.3 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.2.3) is the publication point for the files below. Check the file against the release’s SHA256SUMS before opening it. The preview ships without publisher signing or Apple notarization. Your system may ask you to verify the source.
 
 <a id="downloads"></a>
 
@@ -25,14 +25,14 @@ The [0.2.2 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.
 
 | System | Installer | Without installing |
 | --- | --- | --- |
-| Every system, with [ExeWiz](https://github.com/BatchRouter/ExeWiz) | [MailWiz-Setup.ewz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-Setup.ewz) |  |
-| Windows x64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-windows-x64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-windows-x64.zip) |
-| Windows ARM64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-windows-arm64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-windows-arm64.zip) |
-| macOS 11 or later | [Disk image](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-macos-universal.dmg), [Package](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-macos-universal.pkg) | [Apple silicon](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-macos-intel.tar.gz) |
-| Linux x64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-x64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-x64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-x64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-linux-x64.tar.gz) |
-| Linux ARM64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-arm64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-arm64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-arm64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-linux-arm64.tar.gz) |
+| Every system, with [ExeWiz](https://github.com/BatchRouter/ExeWiz) | [MailWiz-Setup.ewz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/MailWiz-Setup.ewz) |  |
+| Windows x64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-windows-x64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/MailWiz-windows-x64.zip) |
+| Windows ARM64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-windows-arm64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/MailWiz-windows-arm64.zip) |
+| macOS 11 or later | [Disk image](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-macos-universal.dmg), [Package](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-macos-universal.pkg) | [Apple silicon](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/MailWiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/MailWiz-macos-intel.tar.gz) |
+| Linux x64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-linux-x64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-linux-x64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-linux-x64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/MailWiz-linux-x64.tar.gz) |
+| Linux ARM64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-linux-arm64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-linux-arm64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/mailwiz-linux-arm64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/MailWiz-linux-arm64.tar.gz) |
 
-Also in the release: [install.sh](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/install.sh), [install.ps1](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/install.ps1), [SHA256SUMS](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/SHA256SUMS).
+Also in the release: [install.sh](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/install.sh), [install.ps1](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/install.ps1), [SHA256SUMS](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.3/SHA256SUMS).
 
 </details>
 
@@ -46,7 +46,7 @@ To verify a portable download, open the folder containing it and run the matchin
 
 For a portable build, extract the archive and run `mailwiz.exe` on Windows or `./mailwiz` on Linux. On macOS, use the app bundle matching your processor. Pass `--demo` from a terminal for an empty offline session or `--self-check` for a local diagnostic.
 
-[User guide](docs/guide.md) · [Sign-in](docs/providers.md) · [Calendar](docs/calendar.md) · [Reader](docs/reader.md) · [Preview notes](docs/releases/0.2.2.md) · [Report an issue](https://github.com/BatchRouter/MailWiz/issues)
+[User guide](docs/guide.md) · [Sign-in](docs/providers.md) · [Calendar](docs/calendar.md) · [Reader](docs/reader.md) · [Preview notes](docs/releases/0.2.3.md) · [Report an issue](https://github.com/BatchRouter/MailWiz/issues)
 
 ![An empty MailWiz inbox with Add account, Import from Thunderbird and Open a message or mailbox](assets/inbox.png)
 

@@ -36,9 +36,13 @@ node crates/reader/tests/abi.mjs target/reader-ci/wasm32-unknown-unknown/release
 
 ## Verify the packages
 
-BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.2.2` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
+BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.2.3` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
 
 The custom build commands in [pack.py](../scripts/pack.py) call the pinned BuildWiz packaging, window and installation checks. Before reading feature flags, the helper restores any missing empty settings from BuildWiz’s generated application environment. It preserves explicit feature selections. Its notice step merges the locked native and embedded WebAssembly dependencies, including a separate Rust 1.100.1 guest attribution. The in-tree agenda, delivery and sign-in crates share the root Apache-2.0 license. An unexpected local dependency stops the build. Cargo registry packages and the pinned CoreWiz and DesignWiz libraries go through the standard notice checks. [Supplemental texts](../packaging/third-party/sources.json) come from the revisions in Cargo's source archives for wasmi and wasm-tools. Recheck both the native and guest lockfiles when dependencies change. The Mac icon can be regenerated with `python3 scripts/pack-icons.py` and Pillow.
+
+### Checking 0.2.3 changes
+
+Use only synthetic preference text. Run `cargo test --locked thunderbird::` and verify that explicit authentication settings after comments and other preferences are included in account review. A mixed OAuth and password setup must remain unavailable. Unclosed comments must produce an error.
 
 ### Checking 0.2.2 changes
 
@@ -80,3 +84,7 @@ Use only synthetic fixtures. Verify the provider form in both languages and the 
 2. Run the workflow manually or on a pull request. Confirm all required and optional platform checks passed. The final job verifies all six target payloads with the SHA-256-pinned ExeWiz 0.5.5 kit. BuildWiz packages them into `MailWiz-Setup.ewz` and publishes 22 files including the checksum inventory and two install scripts.
 3. Promote the reviewed source through dev and main. Only a tag matching the tested version on main can publish a preview. The release requires a successful workflow with exactly the same Git tree.
 4. After publication, confirm the preview flag and tag commit. Download the files anonymously. Check each GitHub digest and verify the checksum manifest. Run `ewiz inspect MailWiz-Setup.ewz` and `ewiz test MailWiz-Setup.ewz --json` on those bytes. The preview includes no publisher signature. These checks verify integrity, package layout and extraction. Test actual mailbox access separately with a disposable account.
+
+## Preview website
+
+The Pages workflow uses BuildWiz and the matching DesignWiz website registration. Run the pinned BuildWiz `scripts/website.py` from the MailWiz checkout with `PRODUCT=MailWiz`, `CHECK=scripts/site.py`, the DesignWiz folder and a fresh output folder. Inspect the welcome image, download links, mobile layout and offline demo instructions. The site uses the published developer preview while a new tag is pending. Publishing checks that every linked file is present on a public prerelease. After a release, run Website on main and confirm the displayed tag, downloads and checksum file match the new preview.
