@@ -52,6 +52,8 @@ To avoid reusing a rotated grant, MailWiz removes the stored refresh credential 
 
 ## December 2026 review
 
+MailWiz 0.2.1 updates the Linux desktop accessibility stack to zbus 5.19.2 and zvariant 5.15.2. These versions address local denial-of-service risks in D-Bus message handling and decoding. The update also pins the matching zbus macros and zvariant utilities. [RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html) · [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741.html)
+
 The 0.2.0 review covered inbox identity and stale changes, attachment preview limits, profile migration, temporary-session recovery warnings, local rules and scheduled delivery. On servers without CONDSTORE, a competing update can occur between a check and a write. No flag changes are made automatically. An interrupted update must be checked against the provider before retrying. [Protocol details](docs/imap.md)
 
 The 0.1.5 review adds opt-in storage, rotation and removal checks to the 0.1.3 review of the decoder interface, reply addressing, credential handling, file snapshots, send state and dependency lockfiles. The regression suites use synthetic input. They cannot establish real provider interoperability or replace an independent security assessment.
