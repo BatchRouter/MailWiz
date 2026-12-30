@@ -1,4 +1,4 @@
-# MailWiz 0.2.2 feature inventory
+# MailWiz 0.2.3 feature inventory
 
 These are the controls and behaviors present in the preview. [Research candidates](research.md) include additional ideas that have not shipped. Run `mailwiz --demo` for an empty session. The [Thunderbird importer](guide.md#import-from-thunderbird) lets a saved profile review local IMAP and SMTP settings before saving disconnected accounts. Sign-in and submission are disabled in demo mode.
 

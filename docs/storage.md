@@ -36,6 +36,8 @@ On Linux or macOS run `cargo test --locked portable_store`. The fixtures cover n
 
 MailWiz lists standard local profiles only when you choose **Find profiles**. It reads a selected folder’s `prefs.js` as text. External profiles can be chosen manually. Discovery is limited to 128 KiB per `profiles.ini`, 64 profiles and 4 MiB of settings per profile. Review shows up to 128 identities. Choose a trusted local folder for manual review.
 
+MailWiz reads literal preferences, including settings after block comments. If the file contains ambiguous syntax or duplicate account settings, review the account manually. Verify both server names and the sign-in method before connecting.
+
 Supported settings include an IMAP host using implicit TLS and an SMTP host using TLS on port 465 or mandatory STARTTLS on 587. Both must use the same login. Browser authentication needs an exact supported Gmail or Microsoft configuration. POP, ambiguous mappings and unsupported transports require manual setup with a supported IMAP service.
 
 **Import selected** writes only the selected account settings to your existing protected MailWiz profile. Addresses are checked again before saving. Existing accounts keep their configuration. An unsuccessful save removes the proposed additions from memory. Open a saved, writable profile to retry. Local mail files can be opened separately using [Open](guide.md#start-with-a-file).
