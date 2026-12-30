@@ -188,6 +188,24 @@ fn local_discovery_and_manual_review_are_bounded_and_read_only() {
 }
 
 #[test]
+fn explicit_auth_after_comments_and_ignored_preferences_is_never_lost() {
+    for prefix in [
+        "/* account */ ",
+        "/* settings\n*/ /* account */ ",
+        "// settings\r",
+        r#"user_pref("other", "ignored; \"quoted\""); "#,
+    ] {
+        let input = format!("{PROFILE}{prefix}user_pref(\"mail.server.server3.authMethod\", 10);");
+        assert!(
+            one(&input).unwrap_err().contains("OAuth2"),
+            "lost an explicit authentication preference after {prefix:?}"
+        );
+    }
+    assert!(Prefs::parse(&format!("{PROFILE}/* unclosed")).is_err());
+    assert!(Prefs::parse(&format!("{PROFILE}/*/")).is_err());
+}
+
+#[test]
 fn no_auth_downgrade_and_only_a_single_smtp_fallback() {
     let absent = PROFILE.replace("mail.smtp.defaultserver", "unused");
     assert!(one(&absent).is_err());

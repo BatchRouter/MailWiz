@@ -1,0 +1,17 @@
+name: Website
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  website:
+    uses: BatchRouter/BuildWiz/.github/workflows/pages.yml@83cfe2d883c37588e7b1f588e9f6d33621a33be5 # v1.8.4
+    with:
+      check: scripts/site.py
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

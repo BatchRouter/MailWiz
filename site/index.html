@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en" data-product="mailwiz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MailWiz | Desktop email client and offline EML reader</title>
+  <meta name="description" content="Open EML, EMLX and mbox files offline. Connect IMAP accounts, import Thunderbird settings and plan a local calendar on Windows, macOS or Linux. Developer preview.">
+  <link rel="canonical" href="https://batchrouter.github.io/MailWiz/">
+  <link rel="icon" href="assets/mailwiz.svg" type="image/svg+xml">
+  <meta property="og:title" content="MailWiz | Desktop email client and offline EML reader">
+  <meta property="og:description" content="Read saved messages offline, review Thunderbird settings and manage a local calendar. Try the developer preview with a copy of a message.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://batchrouter.github.io/MailWiz/">
+  <meta property="og:image" content="https://batchrouter.github.io/MailWiz/assets/inbox.png">
+  <meta property="og:image:alt" content="MailWiz welcome screen with an empty inbox and actions to add an account, import Thunderbird settings or open a message">
+  <meta name="twitter:card" content="summary_large_image">
+  <!-- wiz:assets -->
+  <!-- /wiz:assets -->
+  <link rel="stylesheet" href="assets/product.css">
+</head>
+<body>
+<!-- wiz:header -->
+<!-- /wiz:header -->
+<main id="main" tabindex="-1">
+  <section class="hero" aria-labelledby="headline">
+    <div class="frame hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">Developer preview · Windows, macOS and Linux</p>
+        <h1 id="headline">Read saved email offline.</h1>
+        <p>Open a message or a mailbox without signing in. MailWiz shows the text and blocks remote images. Add IMAP accounts when you’re ready.</p>
+        <div class="actions">
+          <a class="button button-primary" href="#install">Download preview</a>
+          <a href="#demo">Try a local file</a>
+        </div>
+      </div>
+      <figure>
+        <a href="assets/inbox.png"><img class="capture" src="assets/inbox.png" width="1230" height="770" alt="The empty MailWiz inbox with Add account, Import from Thunderbird and Open a message or mailbox"></a>
+        <figcaption>MailWiz opens with an empty inbox. Select the image to see the full window.</figcaption>
+      </figure>
+    </div>
+  </section>
+  <section class="section frame" id="demo" aria-labelledby="try">
+    <h2 id="try">Try a message without an account</h2>
+    <ol class="steps">
+      <li><strong>Start a temporary session.</strong>From the folder with the app, run <code>.\mailwiz.exe --demo</code> in Windows PowerShell or <code>./mailwiz --demo</code> in a Linux terminal. On macOS, use <code>open -n -a MailWiz --args --demo</code> after copying MailWiz to Applications.</li>
+      <li><strong>Choose Open.</strong>Pick a copy of an EML, Apple EMLX or mbox file. A mailbox can contain up to 256 messages within 4 MiB. Keep the originals.</li>
+      <li><strong>Read and search.</strong>The demo cannot sign in or send mail. Closing it clears your changes. <a href="https://github.com/BatchRouter/MailWiz/blob/main/docs/reader.md">Check supported formats and limits</a>.</li>
+    </ol>
+  </section>
+  <section class="section frame" aria-labelledby="setup">
+    <h2 id="setup">Set up your inbox and calendar</h2>
+    <div class="feature-grid">
+      <article class="feature-card">
+        <h3>Import Thunderbird settings</h3>
+        <p>Open a saved profile in MailWiz and choose <strong>Import from Thunderbird</strong>. Review each IMAP and SMTP server pair. Passwords, tokens and messages stay in Thunderbird.</p>
+        <p><a href="https://github.com/BatchRouter/MailWiz/blob/main/docs/guide.md#import-from-thunderbird">Review the import steps</a></p>
+      </article>
+      <article class="feature-card">
+        <h3>Connect one address at a time</h3>
+        <p>Imported accounts start disconnected. Try a test account first. Google and Microsoft browser sign-in require an authorized desktop app registration.</p>
+        <p><a href="https://github.com/BatchRouter/MailWiz/blob/main/docs/providers.md">Check provider requirements</a></p>
+      </article>
+      <article class="feature-card">
+        <h3>Plan locally</h3>
+        <p>Open an ICS file to review calendar events. Remote calendar refresh is manual and one-way. Local edits stay on this computer.</p>
+        <p><a href="https://github.com/BatchRouter/MailWiz/blob/main/docs/calendar.md">Explore the calendar</a></p>
+      </article>
+    </div>
+  </section>
+  <section class="section frame" id="install" aria-labelledby="download">
+    <h2 id="download">Download the developer preview</h2>
+    <p>Keep a backup before using MailWiz. Live provider compatibility is still under test. Packages lack publisher signatures and Apple notarization. Compare your download with <a href="https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/SHA256SUMS">SHA256SUMS</a> before opening it.</p>
+    <div class="feature-grid">
+      <article class="feature-card">
+        <h3>Windows</h3>
+        <p><a href="https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-windows-x64-setup.exe">x64 installer</a> · <a href="https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-windows-arm64-setup.exe">ARM64 installer</a></p>
+      </article>
+      <article class="feature-card">
+        <h3>macOS 11 or later</h3>
+        <p><a href="https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-macos-universal.dmg">Universal disk image</a> for Apple silicon and Intel</p>
+      </article>
+      <article class="feature-card">
+        <h3>Linux</h3>
+        <p><a href="https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-x64.deb">x64 DEB</a> · <a href="https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-arm64.deb">ARM64 DEB</a></p>
+      </article>
+    </div>
+    <p><a href="https://github.com/BatchRouter/MailWiz/releases/tag/v0.2.2">Preview v0.2.2 and all downloads</a> include portable archives, RPMs, AppImages and an <a href="https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-Setup.ewz">ExeWiz package</a>.</p>
+    <p><a href="https://github.com/BatchRouter/MailWiz/blob/main/docs/storage.md">Local storage and backups</a> · <a href="https://github.com/BatchRouter/MailWiz/blob/main/docs/research.md">Security research</a> · <a href="https://github.com/BatchRouter/MailWiz/issues">Report a problem</a></p>
+  </section>
+</main>
+<!-- wiz:footer -->
+<!-- /wiz:footer -->
+</body>
+</html>

@@ -75,6 +75,45 @@ fn string(src: &str) -> Result<String, String> {
     Ok(value)
 }
 
+// Consume comments between preferences without losing the next setting.
+// Only find string boundaries here. Unknown values must stay undecoded.
+fn statement<'a>(input: &mut &'a str) -> Result<Option<&'a str>, String> {
+    loop {
+        *input = input.trim_start();
+        if input.is_empty() {
+            return Ok(None);
+        }
+        if input.starts_with("//") || input.starts_with('#') {
+            *input = input.split_once(['\r', '\n']).map_or("", |(_, tail)| tail);
+        } else if let Some(comment) = input.strip_prefix("/*") {
+            *input = comment.split_once("*/").ok_or(BAD)?.1;
+        } else {
+            break;
+        }
+    }
+
+    let mut quoted = false;
+    let mut chars = input.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\r' | '\n' => return Err(BAD.into()),
+            '\\' if quoted => {
+                chars.next().ok_or(BAD)?;
+            }
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                let (line, tail) = input.split_at(i + 1);
+                *input = tail;
+                return Ok(Some(line));
+            }
+            // Do not guess what an unsupported inline comment or quote hides.
+            '/' | '#' | '\'' if !quoted => return Err(BAD.into()),
+            _ => {}
+        }
+    }
+    Err(BAD.into())
+}
+
 pub(super) struct Prefs<'a>(BTreeMap<&'a str, String>);
 impl<'a> Prefs<'a> {
     pub(super) fn get(&self, key: &str) -> Option<&str> {
@@ -83,19 +122,9 @@ impl<'a> Prefs<'a> {
 
     pub(super) fn parse(text: &'a str) -> Result<Self, String> {
         let mut values = BTreeMap::new();
-        let mut comment = false;
-        for line in text.trim_start_matches('\u{feff}').lines() {
-            let line = line.trim();
-            if comment || line.starts_with("/*") {
-                comment = !line.contains("*/");
-                continue;
-            }
-            if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
-                continue;
-            }
-            let Some(call) = line.strip_prefix("user_pref") else {
-                continue;
-            };
+        let mut input = text.trim_start_matches('\u{feff}');
+        while let Some(line) = statement(&mut input)? {
+            let call = line.strip_prefix("user_pref").ok_or(BAD)?;
             let Some((raw, rest)) = call
                 .trim_start()
                 .strip_prefix('(')
@@ -135,9 +164,6 @@ impl<'a> Prefs<'a> {
                 string(raw)?
             };
             values.insert(key, value);
-        }
-        if comment {
-            return Err(BAD.into());
         }
         Ok(Self(values))
     }
