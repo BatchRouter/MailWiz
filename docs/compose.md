@@ -30,7 +30,7 @@ MailWiz includes the source text as a plain-text alternative and generates a for
 2. Choose **Review & send**. Verify the sender, recipients, Cc, Bcc, body, attachments and displayed time with UTC offset. Choose **Confirm schedule** to arm it. A timer starts only after this confirmation.
 3. Keep MailWiz on the Compose countdown and your device awake. Click **Cancel schedule** or press **Esc** to keep editing. Navigation, closing MailWiz, or a missed deadline cancels the local timer.
 
-Choose a time within seven days, at least five seconds ahead and outside your configured undo interval. A missing or ambiguous local minute during a daylight-saving transition cannot be selected. The selected instant stays fixed if your timezone changes. The schedule replaces the regular countdown. You can cancel until submission starts.
+Choose a time within seven days, at least five seconds ahead and outside your configured undo interval. A missing or ambiguous local minute during a daylight-saving transition cannot be selected. The selected instant stays fixed if your timezone changes. MailWiz checks the remaining time again after saving the draft. If fewer than five seconds or less than the configured undo interval remain, the draft stays editable and you can choose a new time. The schedule replaces the regular countdown. You can cancel until submission starts.
 
 This timer needs the open Compose view throughout. It has no provider-side queue or automatic retry. A saved profile keeps an editable draft across restart. The timer never resumes after reopening the app. If a submission was interrupted, check your provider's delivery status before retrying.
 

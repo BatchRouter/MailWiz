@@ -66,7 +66,7 @@ Windows saves copies with the draft in the protected user profile. The local Sen
 
 ### Undo send
 
-Open **Sending options** and set **Undo send** to 5, 10, 20 or 30 seconds. The default is 10 seconds. Choose **Review & send** and check the message, then **Send in 10 s** or the interval you selected. During the countdown, choose **Undo send**, press Escape or close MailWiz to cancel. No SMTP request starts until the countdown ends. Closing the app discards session-only drafts. The timer never resumes when you reopen MailWiz.
+Open **Sending options** and set **Undo send** to 5, 10, 20 or 30 seconds. The default is 10 seconds. Choose **Review & send** and check the message, then **Send in 10 s** or the interval you selected. MailWiz saves the draft before starting the countdown. You get the full selected interval after that save finishes. During the countdown, choose **Undo send**, press Escape or close MailWiz to cancel. No SMTP request starts until the countdown ends. Closing the app discards session-only drafts. The timer never resumes when you reopen MailWiz.
 
 Choose **Off** to use **Send now** after review. Once submission starts, MailWiz cannot recall the message.
 

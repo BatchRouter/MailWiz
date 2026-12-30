@@ -1,6 +1,6 @@
 # MailWiz security and privacy
 
-MailWiz 0.2.0 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
+MailWiz 0.2.1 is a developer preview. Test with disposable accounts and copies of messages. Report suspected security defects through GitHub private vulnerability reporting when available. Do not attach real mail, login credentials, sensitive screenshots or tokens to a public issue.
 
 ## Opening mail
 
@@ -51,6 +51,8 @@ The encrypted mailbox contains a random reference. The vault record binds the se
 To avoid reusing a rotated grant, MailWiz removes the stored refresh credential before redemption and stores the replacement on success. A crash, failed exchange or oversized replacement can leave an unusable reference. Remove it and reconnect interactively. Sign out or forget the account before deleting the profile, uninstalling or downgrading. Those operations outside MailWiz can leave orphaned entries. Remove any such entries in Windows Credential Manager and revoke provider access separately. [Microsoft token lifetime and rotation](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens) · [Google token handling](https://developers.google.com/identity/protocols/oauth2/resources/best-practices)
 
 ## December 2026 review
+
+MailWiz 0.2.1 updates the Linux desktop accessibility stack to zbus 5.19.2 and zvariant 5.15.2. These versions address local denial-of-service risks in D-Bus message handling and decoding. The update also pins the matching zbus macros and zvariant utilities. [RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html) · [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741.html)
 
 The 0.2.0 review covered inbox identity and stale changes, attachment preview limits, profile migration, temporary-session recovery warnings, local rules and scheduled delivery. On servers without CONDSTORE, a competing update can occur between a check and a write. No flag changes are made automatically. An interrupted update must be checked against the provider before retrying. [Protocol details](docs/imap.md)
 
