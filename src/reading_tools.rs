@@ -403,7 +403,7 @@ mod tests {
     fn embedded_view_keeps_navigation_independent_and_releases_message() {
         let ctx = egui::Context::default();
         ctx.set_embed_viewports(true);
-        let mut desk = Desk::new(&ctx, true, crate::View::Inbox);
+        let mut desk = Desk::fixture(&ctx, crate::View::Inbox);
         let key = desk.p.mail[0].key.clone();
         let other = desk.p.mail[1].key.clone();
         assert!(desk.reading.open(&key, true));

@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod account_import;
 mod accounts;
 mod appearance;
 mod calendar_files;
@@ -19,8 +20,11 @@ mod refresh;
 mod remember;
 mod remote;
 mod sandbox;
+#[cfg(test)]
+mod startup_tests;
 mod store;
 mod submission;
+mod thunderbird;
 mod vault;
 use submission::Submission;
 mod ui;
@@ -100,12 +104,14 @@ struct Desk {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     unlock: Option<PathBuf>,
     first_file: Option<PathBuf>,
+    file_notice: Option<&'static str>,
     demo: bool,
     mark: egui::TextureHandle,
     view: View,
     folder: Folder,
     account: Option<String>,
     login: Login,
+    migration: Option<account_import::Review>,
     calendar_dialog: Option<calendar_sync::Dialog>,
     reading: reading_tools::Reading,
     people: people::People,
@@ -142,7 +148,18 @@ fn now() -> i64 {
 }
 impl Desk {
     fn new(ctx: &egui::Context, demo: bool, view: View) -> Self {
-        let path = if demo { None } else { Profile::path() };
+        Self::with_profile(ctx, demo, view, if demo { None } else { Profile::path() })
+    }
+
+    #[cfg(test)]
+    fn fixture(ctx: &egui::Context, view: View) -> Self {
+        let mut desk = Self::new(ctx, true, view);
+        desk.p = demo::load();
+        desk.selected = Some(0);
+        desk
+    }
+
+    fn with_profile(ctx: &egui::Context, demo: bool, view: View, path: Option<PathBuf>) -> Self {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let (unlock, path) = (path, None::<PathBuf>);
         let lock = path.as_deref().map(store::lock).transpose();
@@ -152,10 +169,13 @@ impl Desk {
             Err(anyhow::anyhow!("Profile in use"))
         };
         let failed = loaded.is_err() || (cfg!(windows) && !demo && path.is_none());
-        let p = if demo {
+        let p = loaded.ok().flatten().unwrap_or_default();
+        // Only the opt-in debug screenshot run needs populated UI fixtures.
+        #[cfg(debug_assertions)]
+        let p = if demo && std::env::var_os("MAILWIZ_SHOTS").is_some() {
             demo::load()
         } else {
-            loaded.ok().flatten().unwrap_or_default()
+            p
         };
         let selected = (!p.mail.is_empty()).then_some(0);
         p.appearance.apply(ctx);
@@ -175,12 +195,14 @@ impl Desk {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             unlock,
             first_file: None,
+            file_notice: None,
             demo,
             mark,
             view,
             folder: Folder::Inbox,
             account: None,
             login: Login::default(),
+            migration: None,
             calendar_dialog: None,
             reading: Default::default(),
             people: Default::default(),
@@ -238,6 +260,7 @@ impl Desk {
         self.confirm = Confirm::None;
         self.full = false;
         if v != View::Accounts {
+            self.migration = None;
             self.login = Login::default()
         }
         if v == View::Compose && self.p.draft.empty() && self.p.draft.from.is_empty() {
@@ -362,26 +385,81 @@ impl Desk {
         self.go(View::Compose);
         self.dirty();
     }
-    fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
-        self.cancel_send();
-        if self.p.agenda.reviewing() || self.calendar_dialog.is_some() {
-            self.notice = t(
-                self.p.appearance.sv,
+    fn startup_file(&mut self, file: Option<PathBuf>) {
+        if !self.demo {
+            self.first_file = file;
+        }
+    }
+
+    fn can_open(&mut self) -> bool {
+        let sv = self.p.appearance.sv;
+        // A native picker blocks UI events, including the Undo button and Esc.
+        // Never start it or a conflicting reader job during a send countdown.
+        self.file_notice = if self.pending_send.is_some() {
+            Some(t(
+                sv,
+                "File not opened. Wait for sending to finish or cancel it first.",
+                "Filen öppnades inte. Vänta tills meddelandet skickats eller avbryt först.",
+            ))
+        } else if self.job.is_some() {
+            Some(t(
+                sv,
+                "File not opened. Try again when the current task finishes.",
+                "Filen öppnades inte. Försök igen när pågående uppgift är klar.",
+            ))
+        } else if self.migration.is_some() {
+            Some(t(
+                sv,
+                "Finish or cancel the account import first.",
+                "Slutför eller avbryt kontoimporten först.",
+            ))
+        } else if self.p.agenda.reviewing() || self.calendar_dialog.is_some() {
+            Some(t(
+                sv,
                 "Finish or cancel the calendar review first.",
                 "Slutför eller avbryt kalendergranskningen först.",
-            )
-            .into();
-            return;
-        }
-        if self.job.is_none() {
+            ))
+        } else {
+            None
+        };
+        self.file_notice.is_none()
+    }
+    fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if self.can_open() {
             self.job = Some(Job::start(ctx, "Reading local file…", move || {
                 jobs::open(&path)
             }));
         }
     }
+    fn dropped(&mut self, ctx: &egui::Context) {
+        let files = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        if files.is_empty() {
+            return;
+        }
+        let sv = self.p.appearance.sv;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.unlock.is_some() {
+            self.file_notice = Some(t(
+                sv,
+                "Drop the file again after choosing a session.",
+                "Släpp filen igen när du har valt en session.",
+            ));
+            return;
+        }
+        if let [file] = files.as_slice()
+            && let Some(path) = &file.path
+        {
+            self.open(ctx, path.clone());
+        } else {
+            self.file_notice = Some(t(
+                sv,
+                "Drop one local file at a time.",
+                "Släpp en lokal fil i taget.",
+            ));
+        }
+    }
     fn choose(&mut self, ctx: &egui::Context) {
-        self.cancel_send();
-        if self.job.is_none()
+        if self.can_open()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter(
                     "Mail & calendar",
@@ -420,6 +498,15 @@ impl Desk {
             return;
         }
         match result {
+            Ok(Change::Thunderbird(result)) => {
+                // Leaving Accounts discards a late result without applying it.
+                if self.view == View::Accounts && self.migration.is_some() {
+                    match result {
+                        Ok(review) => self.migration = Some(review),
+                        Err(reason) => self.notice = reason,
+                    }
+                }
+            }
             Err(e) => {
                 self.sync_state.failed();
                 self.notice = e;
@@ -518,6 +605,13 @@ impl Desk {
         }
     }
     fn shortcut(&mut self, ui: &mut egui::Ui) {
+        if self.migration.is_some() {
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                self.migration = None;
+                self.notice.clear();
+            }
+            return;
+        }
         if self.calendar_dialog.is_some() || self.command_input(ui.ctx()) {
             return;
         }
@@ -547,12 +641,16 @@ impl eframe::App for Desk {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.p.appearance.apply(ui.ctx());
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Some(path) = self.unlock.as_deref() {
+        if self.unlock.is_some() {
+            self.dropped(ui.ctx());
             wiz_ui::window::edges(ui);
+            self.file_feedback(ui);
             wiz_ui::Header::for_app("MailWiz", Some(&self.mark))
                 .window()
                 .show_inside(ui, |_| {});
-            if let Some((profile, lock)) = portable_store::setup(ui, path, self.p.appearance.sv) {
+            if let Some(path) = self.unlock.as_deref()
+                && let Some((profile, lock)) = portable_store::setup(ui, path, self.p.appearance.sv)
+            {
                 self.p = profile;
                 self.selected = (!self.p.mail.is_empty()).then_some(0);
                 if lock.is_some() {
@@ -564,12 +662,14 @@ impl eframe::App for Desk {
             }
             return;
         }
-        if let Some(path) = self.first_file.take() {
-            self.open(ui.ctx(), path);
-        }
         let before = self.view;
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
+        if self.job.is_none()
+            && let Some(path) = self.first_file.take()
+        {
+            self.open(&ctx, path);
+        }
         if self.pending_send.is_some() {
             if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)) {
                 self.cancel_send();
@@ -577,10 +677,7 @@ impl eframe::App for Desk {
         } else if !self.p.organize.is_open() {
             self.shortcut(ui);
         }
-        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
-        {
-            self.open(&ctx, path)
-        }
+        self.dropped(&ctx);
         if !ctx.input(|i| i.viewport().close_requested()) {
             self.check_scheduled(&ctx);
         }
@@ -730,11 +827,7 @@ fn main() {
         opts,
         Box::new(move |cc| {
             let mut app = Desk::new(&cc.egui_ctx, demo, view);
-            if let Some(path) = file
-                && !demo
-            {
-                app.first_file = Some(path);
-            }
+            app.startup_file(file);
             Ok(Box::new(app))
         }),
     )
@@ -747,8 +840,27 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
+    fn opening_while_busy_preserves_the_job_and_tells_the_user_to_retry() {
+        let ctx = egui::Context::default();
+        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        let (tx, rx) = std::sync::mpsc::channel();
+        desk.job = Some(Job {
+            name: "fixture".into(),
+            rx,
+            can_close: false,
+            restoring: false,
+        });
+        desk.open(&ctx, "fixture.eml".into());
+        assert_eq!(desk.job.as_ref().unwrap().name, "fixture");
+        tx.send(Err("Fixture finished".into())).unwrap();
+        desk.poll(&ctx);
+        assert!(desk.file_notice.unwrap().contains("Try again"));
+        assert!(desk.job.is_none() && desk.notice == "Fixture finished");
+    }
+
+    #[test]
     fn opening_an_invitation_requires_review_and_leaving_cancels() {
-        let mut d = Desk::new(&egui::Context::default(), true, View::Inbox);
+        let mut d = Desk::fixture(&egui::Context::default(), View::Inbox);
         let invite = d.p.mail[2].data.calendar.clone();
         let initial = d.p.agenda.len();
         d.import(&invite);
@@ -809,7 +921,7 @@ mod tests {
     }
     #[test]
     fn contact_write_only_targets_empty_drafts_and_saved_addresses() {
-        let mut d = Desk::new(&egui::Context::default(), true, View::People);
+        let mut d = Desk::fixture(&egui::Context::default(), View::People);
         d.write_to_contact("unknown@example.invalid".into());
         assert!(d.p.draft.empty());
         d.write_to_contact("mira@example.org".into());

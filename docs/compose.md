@@ -41,3 +41,5 @@ In a temporary session, MailWiz requires **Allow this message without recovery**
 Validate the editable draft and its attachments again before submission. MailWiz rechecks the sender, session, draft and time before starting a delayed send. Any recipient, attachment, subject, body or format edit requires a new review. Undo stops the countdown before SMTP submission begins.
 
 Synthetic coverage includes time conversion, missed deadlines, cancellation, draft changes, profile recovery, session-only consent, literal markup, private Bcc addresses, attachments and plain-text fallback. Generate MIME locally with `cargo test --locked --manifest-path crates/delivery/Cargo.toml outgoing::`. Run desktop checks with `cargo test --locked submission::` and `cargo test --locked forms::`. Use disposable data for all checks.
+
+During Undo send or a scheduled countdown, a file drop or Open request keeps the timer and recipients unchanged. To import a file immediately, cancel the pending send first. The draft stays editable.

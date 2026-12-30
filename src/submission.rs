@@ -658,6 +658,23 @@ mod tests {
     }
 
     #[test]
+    fn file_requests_leave_the_reviewed_countdown_and_recipients_intact() {
+        let ctx = egui::Context::default();
+        let mut desk = queued(&ctx);
+        let draft = desk.p.draft.clone();
+        let deadline = desk.pending_send.as_ref().unwrap().deadline;
+        desk.open(&ctx, "fixture.eml".into());
+        assert!(desk.pending_send.is_some() && desk.job.is_none());
+        desk.choose(&ctx); // The countdown must block the native file picker too.
+        assert_eq!(desk.pending_send.as_ref().unwrap().deadline, deadline);
+        desk.finish_countdown(&ctx, deadline - Duration::from_secs(1));
+        assert!(desk.job.is_none() && desk.pending_send.is_some());
+        desk.cancel_send();
+        assert!(desk.pending_send.is_none() && desk.job.is_none());
+        assert!(desk.p.draft == draft);
+    }
+
+    #[test]
     fn countdown_is_never_restored_and_navigation_cancels() {
         let ctx = egui::Context::default();
         let mut desk = queued(&ctx);

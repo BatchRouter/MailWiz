@@ -1,6 +1,6 @@
 # Building a MailWiz preview
 
-MailWiz uses [BuildWiz 1.8.2](https://github.com/BatchRouter/BuildWiz/tree/v1.8.2). The workflow and the build scripts share one commit. Keep the application ID, Windows upgrade GUID and ExeWiz identity in [app.toml](../packaging/app.toml) stable across updates.
+MailWiz uses [BuildWiz 1.8.3](https://github.com/BatchRouter/BuildWiz/tree/v1.8.3). The workflow and the build scripts share one commit. Keep the application ID, Windows upgrade GUID and ExeWiz identity in [app.toml](../packaging/app.toml) stable across updates.
 
 ## Check the source
 
@@ -36,9 +36,13 @@ node crates/reader/tests/abi.mjs target/reader-ci/wasm32-unknown-unknown/release
 
 ## Verify the packages
 
-BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.2.1` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
+BuildWiz runs native tests on Linux, Windows and macOS and creates native packages on each supported CPU. Run installation tests only on disposable machines. The jobs install and remove software and may update system packages. Linux builds link OpenSSL 3 through native TLS. Portable Linux users need the distribution’s OpenSSL 3 runtime, CA certificates and a desktop session. The release executable must print `mailwiz 0.2.2` for `--version` and exit successfully for `--self-check`. The desktop opens with the title MailWiz.
 
 The custom build commands in [pack.py](../scripts/pack.py) call the pinned BuildWiz packaging, window and installation checks. Before reading feature flags, the helper restores any missing empty settings from BuildWiz’s generated application environment. It preserves explicit feature selections. Its notice step merges the locked native and embedded WebAssembly dependencies, including a separate Rust 1.100.1 guest attribution. The in-tree agenda, delivery and sign-in crates share the root Apache-2.0 license. An unexpected local dependency stops the build. Cargo registry packages and the pinned CoreWiz and DesignWiz libraries go through the standard notice checks. [Supplemental texts](../packaging/third-party/sources.json) come from the revisions in Cargo's source archives for wasmi and wasm-tools. Recheck both the native and guest lockfiles when dependencies change. The Mac icon can be regenerated with `python3 scripts/pack-icons.py` and Pillow.
+
+### Checking 0.2.2 changes
+
+Run `cargo test --locked startup_tests`, `cargo test --locked account_import::`, `cargo test --locked thunderbird::` and `cargo test --locked file_requests_leave` with isolated temporary storage. The UI tests feed local settings from a synthetic folder. Verify a busy task and a pending send both survive a drop, Cancel remains available and an imported address stays disconnected through a restart. In the empty live preview, check the welcome screen and both profile selection buttons in English and Swedish. Check the existing Linux and macOS passphrase and temporary-session fixtures.
 
 ### Checking 0.1.1 regressions
 

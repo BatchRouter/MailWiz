@@ -214,7 +214,21 @@ impl Desk {
                 });
             });
     }
+    // Keep retry instructions visible alongside the running task and its result.
+    pub(super) fn file_feedback(&mut self, ui: &mut Ui) {
+        if let Some(message) = self.file_notice {
+            egui::Panel::bottom("file_feedback").show_inside(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(palette(ui.ctx()).warning, message);
+                    if ui.small_button("OK").clicked() {
+                        self.file_notice = None;
+                    }
+                });
+            });
+        }
+    }
     pub(super) fn status(&mut self, ui: &mut Ui) {
+        self.file_feedback(ui);
         let p = palette(ui.ctx());
         let sv = self.p.appearance.sv;
         egui::Panel::bottom("status")
@@ -244,8 +258,8 @@ impl Desk {
                     } else if self.demo {
                         t(
                             sv,
-                            "Demo mailbox · Sample messages only",
-                            "Demo · Endast exempelmeddelanden",
+                            "Offline demo · Changes disappear on close",
+                            "Offlinedemo · Ändringar försvinner vid avslut",
                         )
                     } else if self.original_profile_failed {
                         t(sv, "Session only", "Endast denna session")
@@ -683,6 +697,9 @@ impl Desk {
                             {
                                 self.go(View::Accounts)
                             }
+                            if self.p.accounts.is_empty() {
+                                self.thunderbird_button(ui);
+                            }
                             if ui
                                 .add(Button::quiet(
                                     Icon::Open,
@@ -966,7 +983,7 @@ mod tests {
         for (width, height) in [(610., 440.), (855., 540.), (1015., 680.), (1230., 770.)] {
             for sv in [false, true] {
                 let ctx = egui::Context::default();
-                let mut desk = Desk::new(&ctx, true, View::Inbox);
+                let mut desk = Desk::fixture(&ctx, View::Inbox);
                 desk.p.appearance.sv = sv;
                 let sample = desk.p.mail[0].data.subject.clone();
                 let frame = |desk: &mut Desk| {
@@ -1017,7 +1034,7 @@ mod tests {
     #[test]
     fn date_order_uses_instants_across_accounts_and_keeps_undated_mail_last() {
         let ctx = egui::Context::default();
-        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        let mut desk = Desk::fixture(&ctx, View::Inbox);
         desk.p.mail = [
             ("", "bad date"),
             ("work@example.invalid", "2026-03-02T10:00:00+02:00"),
@@ -1053,7 +1070,7 @@ mod tests {
     #[test]
     fn filtering_resets_the_reader_and_cancels_pending_delete() {
         let ctx = egui::Context::default();
-        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        let mut desk = Desk::fixture(&ctx, View::Inbox);
         desk.select(0);
         desk.confirm = Confirm::Delete(desk.p.mail[0].key.clone());
         desk.search_body = true;

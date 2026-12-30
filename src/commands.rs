@@ -611,6 +611,7 @@ impl Desk {
             || self.calendar_dialog.is_some()
             || self.p.agenda.reviewing()
             || self.p.organize.is_open()
+            || self.migration.is_some()
             || self.view == View::Accounts && self.login.in_progress()
     }
     fn command_target(&self) -> Option<&str> {
@@ -892,7 +893,7 @@ mod tests {
     #[test]
     fn missing_result_and_changed_selection_never_target_another_message() {
         let ctx = Context::default();
-        let mut desk = Desk::new(&ctx, true, View::Inbox);
+        let mut desk = Desk::fixture(&ctx, View::Inbox);
         desk.selected = Some(0);
         let marker = desk.command_target().unwrap().to_string();
         desk.selected = None;

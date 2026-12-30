@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: BatchRouter/BuildWiz
-          ref: fbdfbb455fb08b9e60aa13e86c605d3d18d802aa
+          ref: 01e7a130218980d7f1777f4ec7ed4d3bd476b2da
           path: target/BuildWiz
           persist-credentials: false
       - name: Validate the release plan and all six ExeWiz entry paths
@@ -63,7 +63,7 @@ jobs:
 
   app:
     needs: verify
-    uses: BatchRouter/BuildWiz/.github/workflows/app.yml@fbdfbb455fb08b9e60aa13e86c605d3d18d802aa # v1.8.2
+    uses: BatchRouter/BuildWiz/.github/workflows/app.yml@01e7a130218980d7f1777f4ec7ed4d3bd476b2da # v1.8.3
     permissions:
       actions: read
       contents: write
