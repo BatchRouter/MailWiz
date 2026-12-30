@@ -1,4 +1,4 @@
-# MailWiz 0.2.0 feature inventory
+# MailWiz 0.2.1 feature inventory
 
 These are the controls and behaviors present in the preview. [Research candidates](research.md) include additional ideas that have not shipped. Try the sample mailbox with `mailwiz --demo`. Sign-in and submission are disabled in demo mode.
 
