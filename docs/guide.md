@@ -1,12 +1,25 @@
 # MailWiz preview guide
 
-Open MailWiz normally to use your own mail. Run `mailwiz --demo` for eight invented messages and a sample calendar that never ask for credentials. The demo has no network sign-in or sending and does not save to a mailbox. Run `mailwiz --self-check` for a non-interactive check of the reader, calendar and attachment metadata.
+Open MailWiz normally to use your own mail. Run `mailwiz --demo` for an empty, temporary inbox and calendar. Demo skips startup file arguments. Use **Open** or drop a disposable file to try the reader. The demo has no network sign-in or sending and does not save to a mailbox. Run `mailwiz --self-check` for a non-interactive check of the reader, calendar and attachment metadata.
 
 ## Start with a file
 
 Use **Open** or Ctrl+O and choose an EML, Apple EMLX, mbox or [calendar file](calendar-files.md). You can also drop one file on the window or pass its path as the first argument. Try a copy first. A mailbox must fit in 4 MiB and contain no more than 256 messages. Export Outlook MSG or PST items to EML before opening them. See [message formats and limits](reader.md).
 
+Drop one local file at a time. If a task is running, wait for it to finish and try again. A retry notice stays visible until you dismiss it or open a file. During **Undo send** or **Send later**, opening a file leaves your recipients and timer intact. Press Escape or choose **Undo send** or **Cancel schedule** if you want to keep editing before opening the file.
+
+On Linux and macOS, a path passed at launch waits until you unlock the mailbox, create a profile or choose a temporary session. Drop files after that choice. Files opened in a temporary session disappear from MailWiz on close. Windows uses a temporary session if the original profile is busy or damaged.
+
 MailWiz keeps a readable local representation. It discards the original MIME bytes and remote images. Small plain-text attachment previews may remain with a message. Keep your original emails. A local copy cannot restore them.
+
+## Import from Thunderbird
+
+1. Open a writable saved MailWiz profile. Choose **Import from Thunderbird** on the welcome screen or in **Accounts**. Finish or clear a partially completed sign-in form first.
+2. **Find profiles** lists local Thunderbird profiles. Choose one by name. If the profile lives elsewhere, use **Choose folder…** and select its folder containing `prefs.js`. Thunderbird shows this folder under **Help → Troubleshooting Information → Profile Folder**. Choosing a profile reads settings locally.
+3. Check each address, login name and IMAP and SMTP server pair against your provider’s settings. All boxes start clear. Existing addresses, ambiguous identities and unsupported combinations stay unavailable with an explanation. Select the addresses to add and choose **Import selected**. **Cancel** or Escape exits without saving. Repeat for another profile.
+4. Imported accounts appear disconnected under **Accounts**. Choose **Connect** and review the account before entering an app password, or use the displayed browser sign-in button for a supported preset. Each account needs its own sign-in. [Provider setup](providers.md) explains the registration requirements.
+
+The importer copies server settings and addresses only. It leaves Thunderbird files, passwords, tokens, messages, address books, signatures and calendars in place. Saving settings starts no provider connection. [Privacy and supported settings](storage.md#thunderbird-settings)
 
 ## Connect an account
 

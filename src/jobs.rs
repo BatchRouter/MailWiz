@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 pub type Secret = Zeroizing<String>;
 pub type Output = Result<Change, String>;
 pub enum Change {
+    Thunderbird(Result<crate::account_import::Review, String>),
     Mail(Vec<Item>, usize),
     SignedIn(Account, Session, String, crate::remote::Batch),
     Page(crate::remote::Batch),

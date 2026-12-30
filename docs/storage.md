@@ -31,3 +31,11 @@ Keep the device and login secure. Local protection covers data at rest. The file
 ## Synthetic checks
 
 On Linux or macOS run `cargo test --locked portable_store`. The fixtures cover new profile creation, ordinary save, restart, exclusive access, incorrect passphrase, truncated headers, changed bytes, randomized nonces and temporary sessions. Use a fresh private folder for each manual check. Launch `mailwiz` with that disposable `MAILWIZ_HOME`, create a profile and edit a synthetic draft. Close and reopen it. Check the draft, retry with an incorrect passphrase, and choose a temporary session in a second window. Restart once more and confirm the original draft is intact. The demo and self-check bypass the profile chooser.
+
+## Thunderbird settings
+
+MailWiz lists standard local profiles only when you choose **Find profiles**. It reads a selected folder’s `prefs.js` as text. External profiles can be chosen manually. Discovery is limited to 128 KiB per `profiles.ini`, 64 profiles and 4 MiB of settings per profile. Review shows up to 128 identities. Choose a trusted local folder for manual review.
+
+Supported settings include an IMAP host using implicit TLS and an SMTP host using TLS on port 465 or mandatory STARTTLS on 587. Both must use the same login. Browser authentication needs an exact supported Gmail or Microsoft configuration. POP, ambiguous mappings and unsupported transports require manual setup with a supported IMAP service.
+
+**Import selected** writes only the selected account settings to your existing protected MailWiz profile. Addresses are checked again before saving. Existing accounts keep their configuration. An unsuccessful save removes the proposed additions from memory. Open a saved, writable profile to retry. Local mail files can be opened separately using [Open](guide.md#start-with-a-file).
