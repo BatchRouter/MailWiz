@@ -1,4 +1,4 @@
-# BuildWiz v1.8.2. Keep the application ID and Windows upgrade GUID stable.
+# BuildWiz v1.8.3. Keep the application ID and Windows upgrade GUID stable.
 name = "MailWiz"
 id = "com.batchrouter.MailWiz"
 publisher = "BatchRouter <hello@batchrouter.com>"

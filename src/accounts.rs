@@ -162,11 +162,7 @@ fn form_header(ui: &mut egui::Ui, sv: bool, reconnect: bool, demo: bool, compact
                     egui::RichText::new(if ui.available_width() < 195. {
                         t(sv, "Demo", "Demo")
                     } else {
-                        t(
-                            sv,
-                            "Demo · Sample details only",
-                            "Demo · Endast exempeluppgifter",
-                        )
+                        t(sv, "Demo · Sign-in disabled", "Demo · Inloggning avstängd")
                     })
                     .size(12.)
                     .color(p.muted),
@@ -914,8 +910,10 @@ impl Desk {
                         let quick = !connected && !remembered && login.quick_sign_in(stored);
                         let label = if quick || !connected && remembered {
                             tr("Sign-in options", "Inloggningsalternativ")
-                        } else {
+                        } else if connected {
                             tr("Reconnect", "Anslut igen")
+                        } else {
+                            tr("Connect", "Anslut")
                         };
                         if !connected && remembered && ui.add_enabled(!self.demo && !editing, Button::primary(Icon::Lock,tr("Connect saved account","Anslut sparat konto"))).clicked() {
                             action=Some(SavedAction::Resume(index));
@@ -1051,9 +1049,16 @@ impl Desk {
                                         .size(21.),
                                 );
                             }
+                            if self.migration.is_some() {
+                                self.import_review(ui, sv);
+                                return;
+                            }
                             ui.add_enabled_ui(self.job.is_none(), |ui| {
                                 self.saved_accounts(ui, sv);
                             });
+                            if self.thunderbird_button(ui) {
+                                return;
+                            }
                             let reconnect = self
                                 .p
                                 .accounts

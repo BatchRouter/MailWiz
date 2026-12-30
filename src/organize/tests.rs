@@ -220,7 +220,7 @@ fn old_profiles_load_with_opt_in_defaults_and_ignore_in_progress_rule_text() {
 #[test]
 fn due_filters_and_local_folder_switch_keep_account_and_mail_unchanged() {
     let ctx = egui::Context::default();
-    let mut desk = Desk::new(&ctx, true, View::Inbox);
+    let mut desk = Desk::fixture(&ctx, View::Inbox);
     desk.p.mail = vec![
         mail("a@b", "", "A"),
         mail("b@x", "", "A"),
@@ -248,7 +248,7 @@ fn controls_and_modal_render_in_compact_and_wide_english_and_swedish() {
     for sv in [false, true] {
         for width in [340., 790.] {
             let ctx = egui::Context::default();
-            let mut desk = Desk::new(&ctx, true, View::Inbox);
+            let mut desk = Desk::fixture(&ctx, View::Inbox);
             desk.p.appearance.sv = sv;
             desk.p.mail = vec![mail("a@x", "", "A"), mail("b@x", "a@x", "A")];
             desk.p.mail[1].follow_up = now() - 60;

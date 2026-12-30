@@ -4,19 +4,19 @@
 
 ## Install
 
-**Windows, macOS and Linux · 0.2.1 developer preview**
+**Windows, macOS and Linux · 0.2.2 developer preview**
 
-From a source checkout with [Rust and the desktop build tools](#build) installed, open PowerShell or a terminal and run the sample inbox.
+From a source checkout with [Rust and the desktop build tools](#build) installed, open PowerShell or a terminal and start an empty offline session.
 
 ```sh
 cargo run --locked -- --demo
 ```
 
-[BatchRouter](https://batchrouter.com) develops MailWiz in Rust. The demo uses sample messages and an in-memory profile. Keep your original messages and calendar files. For the first connection, use a test account. On macOS and Linux, create a [passphrase-protected profile](docs/storage.md) or work temporarily. Windows protects the saved profile using the current user’s Data Protection API (DPAPI). Sign in each session by default. Windows users can opt into [saved sign-in](docs/providers.md#remember-a-sign-in-on-windows) after connecting.
+[BatchRouter](https://batchrouter.com) develops MailWiz in Rust. The offline demo starts empty and discards changes on close. Keep your original messages and calendar files. For the first connection, use a test account. On macOS and Linux, create a [passphrase-protected profile](docs/storage.md) or work temporarily. Windows protects the saved profile using the current user’s Data Protection API (DPAPI). Sign in each session by default. Windows users can opt into [saved sign-in](docs/providers.md#remember-a-sign-in-on-windows) after connecting.
 
 ### Preview downloads
 
-The [0.2.1 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.2.1) is the publication point for the files below. Check the file against the release’s SHA256SUMS before opening it. The preview ships without publisher signing or Apple notarization. Your system may ask you to verify the source.
+The [0.2.2 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.2.2) is the publication point for the files below. Check the file against the release’s SHA256SUMS before opening it. The preview ships without publisher signing or Apple notarization. Your system may ask you to verify the source.
 
 <a id="downloads"></a>
 
@@ -25,14 +25,14 @@ The [0.2.1 release page](https://github.com/BatchRouter/MailWiz/releases/tag/v0.
 
 | System | Installer | Without installing |
 | --- | --- | --- |
-| Every system, with [ExeWiz](https://github.com/BatchRouter/ExeWiz) | [MailWiz-Setup.ewz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/MailWiz-Setup.ewz) |  |
-| Windows x64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-windows-x64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/MailWiz-windows-x64.zip) |
-| Windows ARM64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-windows-arm64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/MailWiz-windows-arm64.zip) |
-| macOS 11 or later | [Disk image](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-macos-universal.dmg), [Package](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-macos-universal.pkg) | [Apple silicon](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/MailWiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/MailWiz-macos-intel.tar.gz) |
-| Linux x64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-linux-x64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-linux-x64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-linux-x64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/MailWiz-linux-x64.tar.gz) |
-| Linux ARM64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-linux-arm64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-linux-arm64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/mailwiz-linux-arm64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/MailWiz-linux-arm64.tar.gz) |
+| Every system, with [ExeWiz](https://github.com/BatchRouter/ExeWiz) | [MailWiz-Setup.ewz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-Setup.ewz) |  |
+| Windows x64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-windows-x64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-windows-x64.zip) |
+| Windows ARM64 | [Setup](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-windows-arm64-setup.exe) | [ZIP](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-windows-arm64.zip) |
+| macOS 11 or later | [Disk image](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-macos-universal.dmg), [Package](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-macos-universal.pkg) | [Apple silicon](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-macos-intel.tar.gz) |
+| Linux x64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-x64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-x64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-x64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-linux-x64.tar.gz) |
+| Linux ARM64 | [DEB](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-arm64.deb), [RPM](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-arm64.rpm) | [AppImage](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/mailwiz-linux-arm64.AppImage), [tar.gz](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/MailWiz-linux-arm64.tar.gz) |
 
-Also in the release: [install.sh](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/install.sh), [install.ps1](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/install.ps1), [SHA256SUMS](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.1/SHA256SUMS).
+Also in the release: [install.sh](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/install.sh), [install.ps1](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/install.ps1), [SHA256SUMS](https://github.com/BatchRouter/MailWiz/releases/download/v0.2.2/SHA256SUMS).
 
 </details>
 
@@ -44,18 +44,20 @@ To verify a portable download, open the folder containing it and run the matchin
 | Apple silicon · Terminal | `shasum -a 256 MailWiz-macos-apple-silicon.tar.gz` |
 | Linux ARM64 · Terminal | `sha256sum MailWiz-linux-arm64.tar.gz` |
 
-For a portable build, extract the archive and run `mailwiz.exe` on Windows or `./mailwiz` on Linux. On macOS, use the app bundle matching your processor. Pass `--demo` from a terminal for sample messages or `--self-check` for a local diagnostic.
+For a portable build, extract the archive and run `mailwiz.exe` on Windows or `./mailwiz` on Linux. On macOS, use the app bundle matching your processor. Pass `--demo` from a terminal for an empty offline session or `--self-check` for a local diagnostic.
 
-[User guide](docs/guide.md) · [Sign-in](docs/providers.md) · [Calendar](docs/calendar.md) · [Reader](docs/reader.md) · [Preview notes](docs/releases/0.2.1.md) · [Report an issue](https://github.com/BatchRouter/MailWiz/issues)
+[User guide](docs/guide.md) · [Sign-in](docs/providers.md) · [Calendar](docs/calendar.md) · [Reader](docs/reader.md) · [Preview notes](docs/releases/0.2.2.md) · [Report an issue](https://github.com/BatchRouter/MailWiz/issues)
 
-![MailWiz displaying the synthetic inbox in demo mode](assets/inbox.png)
+![An empty MailWiz inbox with Add account, Import from Thunderbird and Open a message or mailbox](assets/inbox.png)
 
 ## Quick start
 
-1. Launch the demo and search for `from:mira`. Open **A quiet weekend on the coast** to read the ferry plan.
-2. Clear the search and try `has:invite`. Open **Your invitation to Open Studio** and choose **Review invitation**. Confirm the title, location and time before adding it. In Calendar, find **Open Studio** at **North Gallery**.
-3. Choose a day, select **New event** and add an event for the coffee run. Export to a new `.ics` file if you want to keep those events. Calendar exports contain readable text.
-4. To use your own mail, close the demo and launch MailWiz normally. Start with a saved message or follow the [provider setup guide](docs/providers.md) to connect an account. Sending a message submits it to the selected account’s SMTP server.
+1. Start MailWiz normally. Choose **Add account** or **Import from Thunderbird**. For a saved file, choose **Open a message or mailbox**.
+2. To [copy Thunderbird settings](docs/guide.md#import-from-thunderbird), choose **Find profiles** or **Choose folder…**. Select a local profile. Verify the addresses, server names and TLS ports. Check the accounts you want, then choose **Import selected**.
+3. Choose **Connect** for each new account to review its settings and sign in. Imported accounts start disconnected. MailWiz copies settings only. Your Thunderbird passwords, messages, contacts and calendars stay in place.
+4. To explore locally, run **mailwiz --demo** and open a disposable file. This session starts empty. Existing saved profiles keep their data.
+
+Earlier feature screenshots in the linked guides use synthetic test fixtures. A fresh session opens with an empty inbox.
 
 ## Features
 
@@ -114,7 +116,7 @@ cargo test --locked --manifest-path crates/signin/Cargo.toml
 
 ### Live development
 
-Check out [CoreWiz](https://github.com/BatchRouter/CoreWiz) alongside MailWiz. Start the watcher from the MailWiz directory with Python 3.10 or later. Give it a sample profile and close any other watcher for this checkout first. A rebuild can close the old window while you are typing.
+Check out [CoreWiz](https://github.com/BatchRouter/CoreWiz) alongside MailWiz. Start the watcher from the MailWiz directory with Python 3.10 or later. Keep it in an empty session and close any other watcher for this checkout first. A rebuild can close the old window while you are typing.
 
 **PowerShell**
 
@@ -130,7 +132,7 @@ Remove-Item Env:MAILWIZ_DEMO
 MAILWIZ_DEMO=1 python3 ../CoreWiz/scripts/live.py MailWiz --from .. --folder .
 ```
 
-Save an edit in `src/`, wait for the rebuild and verify the sample inbox in the reopened window. Close the preview to stop the watcher. [CoreWiz live guide](https://github.com/BatchRouter/CoreWiz/blob/dev/AI/instructions/live.md)
+Save an edit in `src/`, wait for the rebuild and verify the empty inbox in the reopened window. Close the preview to stop the watcher. [CoreWiz live guide](https://github.com/BatchRouter/CoreWiz/blob/dev/AI/instructions/live.md)
 
 ## The Wiz family
 

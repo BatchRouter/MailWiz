@@ -157,6 +157,7 @@ impl Desk {
             return;
         }
         if self.pending_send.is_some()
+            || self.migration.is_some()
             || self.job.is_some()
             || self.confirm != Confirm::None
             || self.save_error

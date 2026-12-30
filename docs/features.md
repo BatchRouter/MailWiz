@@ -1,6 +1,6 @@
-# MailWiz 0.2.1 feature inventory
+# MailWiz 0.2.2 feature inventory
 
-These are the controls and behaviors present in the preview. [Research candidates](research.md) include additional ideas that have not shipped. Try the sample mailbox with `mailwiz --demo`. Sign-in and submission are disabled in demo mode.
+These are the controls and behaviors present in the preview. [Research candidates](research.md) include additional ideas that have not shipped. Run `mailwiz --demo` for an empty session. The [Thunderbird importer](guide.md#import-from-thunderbird) lets a saved profile review local IMAP and SMTP settings before saving disconnected accounts. Sign-in and submission are disabled in demo mode.
 
 | Area | Five things to try |
 | --- | --- |
