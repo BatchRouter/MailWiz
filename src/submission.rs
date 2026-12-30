@@ -35,6 +35,28 @@ pub(super) struct PendingSend {
 }
 
 impl PendingSend {
+    /// Sample both clocks after saving the profile and taking the draft snapshot.
+    /// Undo is a relative interval. A scheduled message keeps its absolute target.
+    fn after_save(
+        sender: Account,
+        draft: Draft,
+        scheduled: Option<DateTime<Utc>>,
+        undo: u8,
+        saved_at: Instant,
+        wall_time: DateTime<Utc>,
+    ) -> Option<Self> {
+        let delay = match scheduled {
+            Some(target) => schedule_delay(target, wall_time, undo)?,
+            None => Duration::from_secs(u64::from(undo)),
+        };
+        Some(Self {
+            deadline: saved_at + delay,
+            scheduled,
+            sender,
+            draft,
+        })
+    }
+
     #[cfg(debug_assertions)]
     pub(super) fn sample(desk: &Desk) -> Self {
         assert!(desk.demo);
@@ -348,43 +370,40 @@ impl Desk {
             return;
         }
         let scheduled = self.schedule_time;
-        let wait = if let Some(target) = scheduled {
-            let Some(delay) = schedule_delay(target, Utc::now(), self.p.undo_seconds) else {
-                self.notice = t(
-                    self.p.appearance.sv,
-                    "Choose a future time within seven days. Allow time for Undo send.",
-                    "Välj en tid inom sju dagar. Ge utrymme för att ångra sändningen.",
-                )
-                .into();
-                return;
-            };
-            delay
-        } else {
-            Duration::from_secs(u64::from(self.p.undo_seconds))
-        };
-        if !wait.is_zero() {
-            let deadline = Instant::now() + wait;
+        let undo = self.p.undo_seconds;
+        if scheduled.is_some_and(|target| schedule_delay(target, Utc::now(), undo).is_none()) {
+            self.notice = t(
+                self.p.appearance.sv,
+                "Choose a future time within seven days. Allow time for Undo send.",
+                "Välj en tid inom sju dagar. Ge utrymme för att ångra sändningen.",
+            )
+            .into();
+            return;
+        }
+        if scheduled.is_some() || undo > 0 {
             self.dirty();
             self.flush();
             if self.save_error {
                 return;
             }
-            if scheduled.is_some_and(|target| Utc::now() >= target) {
+            let Some(pending) = PendingSend::after_save(
+                sender,
+                self.p.draft.clone(),
+                scheduled,
+                undo,
+                Instant::now(),
+                Utc::now(),
+            ) else {
                 self.notice = t(
                     self.p.appearance.sv,
-                    "Saving took too long. Choose a new delivery time.",
-                    "Det tog för lång tid att spara. Välj en ny tid.",
+                    "Saving left too little time to cancel. Choose a new delivery time.",
+                    "Efter sparandet finns för lite tid att ångra. Välj en ny tid.",
                 )
                 .into();
                 return;
-            }
+            };
             self.schedule_time = None;
-            self.pending_send = Some(PendingSend {
-                deadline,
-                scheduled,
-                sender,
-                draft: self.p.draft.clone(),
-            });
+            self.pending_send = Some(pending);
             self.notice.clear();
             ctx.request_repaint();
             return;
@@ -818,6 +837,62 @@ mod tests {
             let path = desk.path.unwrap();
             std::fs::remove_file(path).unwrap();
             std::fs::remove_dir(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn slow_save_preserves_the_full_undo_interval() {
+        let reviewed = Instant::now();
+        for undo in [5, 10, 20, 30] {
+            for latency in [0, 4, 6, 40] {
+                let saved = reviewed + Duration::from_secs(latency);
+                let pending = PendingSend::after_save(
+                    Account::default(),
+                    Draft::default(),
+                    None,
+                    undo,
+                    saved,
+                    Utc::now(),
+                )
+                .unwrap();
+                assert_eq!(
+                    pending.remaining(saved),
+                    Duration::from_secs(u64::from(undo))
+                );
+                assert_eq!(
+                    pending.remaining(pending.deadline - Duration::from_millis(1)),
+                    Duration::from_millis(1)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn slow_save_preserves_the_target_or_rejects_the_schedule() {
+        let reviewed = Utc::now();
+        let target = reviewed + chrono::Duration::seconds(30);
+        let saved = Instant::now();
+        for (undo, latency, left) in [
+            (20, 7, Some(23)),
+            (20, 10, Some(20)),
+            (20, 11, None),
+            (0, 25, Some(5)),
+            (0, 26, None),
+            (0, 30, None),
+            (0, 45, None),
+        ] {
+            let pending = PendingSend::after_save(
+                Account::default(),
+                Draft::default(),
+                Some(target),
+                undo,
+                saved,
+                reviewed + chrono::Duration::seconds(latency),
+            );
+            assert_eq!(
+                pending.map(|p| p.remaining(saved)),
+                left.map(Duration::from_secs)
+            );
         }
     }
 
