@@ -1,6 +1,6 @@
 # Building a MailWiz preview
 
-MailWiz uses [BuildWiz 1.8.3](https://github.com/BatchRouter/BuildWiz/tree/v1.8.3). The workflow and the build scripts share one commit. Keep the application ID, Windows upgrade GUID and ExeWiz identity in [app.toml](../packaging/app.toml) stable across updates.
+MailWiz uses [BuildWiz 1.8.4](https://github.com/BatchRouter/BuildWiz/tree/v1.8.4). The workflow and the build scripts share one commit. Keep the application ID, Windows upgrade GUID and ExeWiz identity in [app.toml](../packaging/app.toml) stable across updates.
 
 ## Check the source
 
@@ -14,7 +14,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The first command simulates Windows dropping empty environment values between BuildWiz and the app’s Python helper. It checks the preview inventory, both download tables and the six native entry points using temporary archive fixtures. To exercise the Windows x64 package layout with [ExeWiz 0.5.5](https://github.com/BatchRouter/ExeWiz/releases/tag/v0.5.5) on the PATH, run the following command with a local Windows x64 build. It packs a temporary package, verifies it and extracts it without starting the app.
+The first command simulates Windows dropping empty environment values between BuildWiz and the app’s Python helper. It checks the preview inventory, both download tables and the six native entry points using temporary archive fixtures. To exercise the Windows x64 package layout with [ExeWiz 0.5.6](https://github.com/BatchRouter/ExeWiz/releases/tag/v0.5.6) on the PATH, run the following command with a local Windows x64 build. It packs a temporary package, verifies it and extracts it without starting the app.
 
 ```powershell
 python -B scripts/pack-test.py --windows-fixture target/release/mailwiz.exe
@@ -81,7 +81,7 @@ Use only synthetic fixtures. Verify the provider form in both languages and the 
 ## Preview checklist
 
 1. Confirm `Cargo.toml`, the root lock and the release notes agree. Run `python3 "$BUILDWIZ/app.py" downloads` and use the exact output in README and the release notes. The preview uses version-specific links.
-2. Run the workflow manually or on a pull request. Confirm all required and optional platform checks passed. The final job verifies all six target payloads with the SHA-256-pinned ExeWiz 0.5.5 kit. BuildWiz packages them into `MailWiz-Setup.ewz` and publishes 22 files including the checksum inventory and two install scripts.
+2. Run the workflow manually or on a pull request. Confirm all required and optional platform checks passed. The final job verifies all six target payloads with the SHA-256-pinned ExeWiz 0.5.6 kit. BuildWiz packages them into `MailWiz-Setup.ewz` and publishes 22 files including the checksum inventory and two install scripts.
 3. Promote the reviewed source through dev and main. Only a tag matching the tested version on main can publish a preview. The release requires a successful workflow with exactly the same Git tree.
 4. After publication, confirm the preview flag and tag commit. Download the files anonymously. Check each GitHub digest and verify the checksum manifest. Run `ewiz inspect MailWiz-Setup.ewz` and `ewiz test MailWiz-Setup.ewz --json` on those bytes. The preview includes no publisher signature. These checks verify integrity, package layout and extraction. Test actual mailbox access separately with a disposable account.
 
